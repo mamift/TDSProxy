@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
-using System.Reflection.Emit;
 using System.Threading;
 using System.Threading.Tasks;
 using JetBrains.Annotations;
@@ -103,12 +102,9 @@ namespace TDSProtocol
 				         null) ??
 			         throw new InvalidOperationException($"Unable to find default constructor for type {t.FullName}");
 
-			// Generate IL function to invoke the default constructor
-			var dm = new DynamicMethod("_dynamic_constructor", t, Type.EmptyTypes, t);
-			var ilg = dm.GetILGenerator();
-			ilg.Emit(OpCodes.Newobj, ci);
-			ilg.Emit(OpCodes.Ret);
-			return (Func<TDSMessage>)dm.CreateDelegate(typeof(Func<TDSMessage>));
+			// NOTE: this used to be a Reflection.Emit DynamicMethod; plain ConstructorInfo.Invoke is both
+			// portable and plenty fast for the one call per message we make while parsing a stream.
+			return () => (TDSMessage)ci.Invoke(null);
 		}
 
 		private static readonly Dictionary<TDSMessageType, Func<TDSMessage>> ConcreteTypeConstructors =

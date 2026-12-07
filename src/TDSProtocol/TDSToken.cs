@@ -3,8 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
-using System.Runtime.Remoting.Messaging;
+using System.Threading;
 using JetBrains.Annotations;
 
 namespace TDSProtocol
@@ -14,15 +13,20 @@ namespace TDSProtocol
 	{
 		#region TdsVersion
 
-		private const string LccKeyForTdsVersion = "com.techsoftware.TDSProtocol.TdsVersion";
+		/// <summary>
+		/// Flows the TdsVersion with the logical call context, exactly like the
+		/// <c>CallContext.LogicalGetData</c>/<c>LogicalSetData</c> pair it replaces
+		/// (System.Runtime.Remoting is not part of modern .NET).
+		/// </summary>
+		private static readonly AsyncLocal<uint> TdsVersionHolder = new AsyncLocal<uint>();
 
 		/// <summary>
 		/// TdsVersion for the current message processing.
 		/// </summary>
 		public static uint TdsVersion
 		{
-			get => (CallContext.LogicalGetData(LccKeyForTdsVersion) as uint?).GetValueOrDefault();
-			set => CallContext.LogicalSetData(LccKeyForTdsVersion, value);
+			get => TdsVersionHolder.Value;
+			set => TdsVersionHolder.Value = value;
 		}
 
 		#endregion
@@ -88,7 +92,7 @@ namespace TDSProtocol
 
 		private static Func<TDSTokenStreamMessage, TDSToken> MakeConstructor(Type t)
 		{
-			// Get default constructor
+			// Get the constructor that takes the owning message
 			var ci = t.GetConstructor(
 				         BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance,
 				         null,
@@ -97,14 +101,9 @@ namespace TDSProtocol
 			         throw new InvalidOperationException(
 				         $"Unable to find constructor from TDSTokenStreamMessage for type {t.FullName}");
 
-			// Generate IL function to invoke the default constructor
-			var dm = new DynamicMethod("_dynamic_constructor", t, ImplementationConstructorParameters, t);
-			var ilg = dm.GetILGenerator();
-			ilg.Emit(OpCodes.Ldarg_0);
-			ilg.Emit(OpCodes.Newobj, ci);
-			ilg.Emit(OpCodes.Ret);
-			return (Func<TDSTokenStreamMessage, TDSToken>)dm.CreateDelegate(
-				typeof(Func<TDSTokenStreamMessage, TDSToken>));
+			// NOTE: this used to be a Reflection.Emit DynamicMethod; plain ConstructorInfo.Invoke is both
+			// portable and plenty fast for the one call per token we make while parsing a message.
+			return message => (TDSToken)ci.Invoke(new object[] {message});
 		}
 
 		private static readonly Dictionary<TDSTokenType, Func<TDSTokenStreamMessage, TDSToken>>

@@ -27,7 +27,20 @@ namespace TDSProxy
 
 		public TDSListener(TDSProxyService service, ListenerElement configuration)
 		{
-			var insideAddresses = Dns.GetHostAddresses(configuration.ForwardToHost);
+			IPAddress[] insideAddresses;
+			try
+			{
+				insideAddresses = Dns.GetHostAddresses(configuration.ForwardToHost);
+			}
+			catch (Exception e)
+			{
+				// NOTE: an unresolvable forwardToHost used to escape this constructor and take the whole
+				// process down; log it and skip just this listener, like every other failure below.
+				log.ErrorFormat("Unable to resolve forwardToHost=\"{0}\" for listener {1}", configuration.ForwardToHost, configuration.Name);
+				log.Error("DNS resolution failed", e);
+				_stopped = true;
+				return;
+			}
 			if (0 == insideAddresses.Length)
 			{
 				log.ErrorFormat("Unable to resolve forwardToHost=\"{0}\" for listener {1}", configuration.ForwardToHost, configuration.Name);

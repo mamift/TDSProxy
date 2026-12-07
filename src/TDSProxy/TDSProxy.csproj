@@ -1,114 +1,48 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<Project ToolsVersion="12.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
-    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
-    <ProjectGuid>{0AE9E17C-C69B-44E9-A923-6B9B3D62BD40}</ProjectGuid>
     <OutputType>Exe</OutputType>
-    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>TDSProxy</RootNamespace>
     <AssemblyName>TDSProxy</AssemblyName>
-    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
-    <FileAlignment>512</FileAlignment>
-    <TargetFrameworkProfile />
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Company>Tech Software LLC</Company>
+    <Product>TDSProxy</Product>
+    <Title>TDSProxy</Title>
+    <Description>SQL Server TDS protocol proxy</Description>
+    <Copyright>Copyright © Tech Software LLC, 2014-2020</Copyright>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <!-- ServiceBase.Run in Program.cs is Windows-only; that call site is guarded with OperatingSystem.IsWindows() -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <PlatformTarget>x64</PlatformTarget>
-    <DebugSymbols>true</DebugSymbols>
-    <DebugType>full</DebugType>
-    <Optimize>false</Optimize>
-    <OutputPath>bin\Debug\</OutputPath>
-    <DefineConstants>DEBUG;TRACE</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-    <UseVSHostingProcess>false</UseVSHostingProcess>
-    <Prefer32Bit>false</Prefer32Bit>
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
-    <DebugType>pdbonly</DebugType>
-    <Optimize>true</Optimize>
-    <OutputPath>bin\Release\</OutputPath>
-    <DefineConstants>TRACE</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-  </PropertyGroup>
-  <PropertyGroup>
-    <StartupObject />
-  </PropertyGroup>
+
   <ItemGroup>
-    <Reference Include="System" />
-    <Reference Include="System.ComponentModel.Composition" />
-    <Reference Include="System.Configuration" />
-    <Reference Include="System.Core" />
-    <Reference Include="System.Web" />
-    <Reference Include="System.Xml.Linq" />
-    <Reference Include="System.Data.DataSetExtensions" />
-    <Reference Include="Microsoft.CSharp" />
-    <Reference Include="System.Data" />
-    <Reference Include="System.ServiceProcess" />
-    <Reference Include="System.Xml" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="Configuration\AuthenticatorCollection.cs" />
-    <Compile Include="Configuration\AuthenticatorElement.cs" />
-    <Compile Include="Configuration\IPAddressConverter.cs" />
-    <Compile Include="Configuration\ListenerCollection.cs" />
-    <Compile Include="Configuration\ListenerElement.cs" />
-    <Compile Include="Configuration\TdsProxySection.cs" />
-    <Compile Include="TDSConnection.cs" />
-    <Compile Include="TDSListener.cs" />
-    <Compile Include="TDSProxyService.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="TDSProxyService.Designer.cs">
-      <DependentUpon>TDSProxyService.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Program.cs" />
-    <Compile Include="Properties\AssemblyInfo.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="App.config" />
-    <Content Include="log4net.config">
-      <SubType>Designer</SubType>
-    </Content>
-    <None Include="Configuration.xsd">
-      <SubType>Designer</SubType>
-    </None>
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\TDSProtocol\TDSProtocol.csproj">
-      <Project>{99fcff04-2f8e-4ac9-8136-c2574d1e0f2f}</Project>
-      <Name>TDSProtocol</Name>
-    </ProjectReference>
-    <ProjectReference Include="..\TDSProxy.Authentication\TDSProxy.Authentication.csproj">
-      <Project>{87a5b526-ec83-4237-9a08-7aa977da8ef6}</Project>
-      <Name>TDSProxy.Authentication</Name>
+    <ProjectReference Include="..\TDSProtocol\TDSProtocol.csproj" />
+    <ProjectReference Include="..\TDSProxy.Authentication\TDSProxy.Authentication.csproj" />
+    <!-- Build the sample authenticator and drop it next to the proxy so it can be loaded by MEF,
+         without taking a compile-time dependency on it -->
+    <ProjectReference Include="..\SampleAuthenticator\SampleAuthenticator.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <OutputItemType>Content</OutputItemType>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </ProjectReference>
   </ItemGroup>
+
   <ItemGroup>
-    <EmbeddedResource Include="TDSProxyService.resx">
-      <DependentUpon>TDSProxyService.cs</DependentUpon>
-    </EmbeddedResource>
+    <PackageReference Include="JetBrains.Annotations" Version="2025.2.4" />
+    <PackageReference Include="log4net" Version="3.6.0" />
+    <PackageReference Include="System.ComponentModel.Composition" Version="10.0.15" />
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.15" />
   </ItemGroup>
+
   <ItemGroup>
-    <PackageReference Include="JetBrains.Annotations">
-      <Version>2021.3.0</Version>
-    </PackageReference>
-    <PackageReference Include="log4net">
-      <Version>2.0.13</Version>
-    </PackageReference>
+    <!-- log4net.config is loaded explicitly by Program.ConfigureLogging() -->
+    <None Update="log4net.config" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <PropertyGroup>
-    <PostBuildEvent>copy /y $(ProjectDir)log4net.config $(TargetPath).log4net.config</PostBuildEvent>
-  </PropertyGroup>
-  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
-       Other similar extension points exist, see Microsoft.Common.targets.
-  <Target Name="BeforeBuild">
-  </Target>
-  <Target Name="AfterBuild">
-  </Target>
-  -->
+
 </Project>

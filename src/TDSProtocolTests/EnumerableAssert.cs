@@ -37,14 +37,16 @@ namespace TDSProtocolTests
 					if (comparer.Compare(expectedIterator.Current, actualIterator.Current) != 0)
 					{
 						var lastDigit = idx % 10;
+						// NOTE: MSTest 4 dropped the params object[] message overloads, so format the message ourselves
 						Assert.AreEqual(
 							expectedIterator.Current,
 							actualIterator.Current,
-							"The {0}{1} element in the sequences differed",
-							idx,
-							(lastDigit > 3 || lastDigit == 0 || ((idx / 10) == 1)) ? "th" :
-							lastDigit == 1 ? "st" :
-							lastDigit == 2 ? "nd" : "rd");
+							string.Format(
+								"The {0}{1} element in the sequences differed",
+								idx,
+								(lastDigit > 3 || lastDigit == 0 || ((idx / 10) == 1)) ? "th" :
+								lastDigit == 1 ? "st" :
+								lastDigit == 2 ? "nd" : "rd"));
 					}
 				}
 

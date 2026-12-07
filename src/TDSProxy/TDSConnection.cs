@@ -70,25 +70,6 @@ namespace TDSProxy
 			// ReSharper disable once MemberHidesStaticFromOuterClass -- don't want to accidentally use outer class's value
 			private static readonly bool VerboseLogging = TDSProxyService.VerboseLoggingInWrapper;
 
-			private class TaskAsyncResult : IAsyncResult
-			{
-				public TaskAsyncResult(Task task, object state)
-				{
-					Task = task;
-					AsyncState = state;
-				}
-
-				public object AsyncState { get; }
-
-				public WaitHandle AsyncWaitHandle => ((IAsyncResult)Task).AsyncWaitHandle;
-
-				public bool CompletedSynchronously => ((IAsyncResult)Task).CompletedSynchronously;
-
-				public bool IsCompleted => Task.IsCompleted;
-
-				public Task Task { get; }
-			}
-
 			readonly TDSConnection _connection;
 
 			byte[] _wrapperBytes;
@@ -99,37 +80,10 @@ namespace TDSProxy
 				_connection = connection;
 			}
 
-			public override IAsyncResult BeginRead(byte[] buffer,
-			                                       int offset,
-			                                       int count,
-			                                       AsyncCallback callback,
-			                                       object state)
-			{
-				if (VerboseLogging)
-					log.Debug("Wrapper BeginRead called");
-				var task = ReadAsync(buffer, offset, count);
-				var result = new TaskAsyncResult(task, state);
-				if (null != callback)
-					task.ContinueWith(t => callback(result));
-
-				return result;
-			}
-
-			public override IAsyncResult BeginWrite(byte[] buffer,
-			                                        int offset,
-			                                        int count,
-			                                        AsyncCallback callback,
-			                                        object state)
-			{
-				if (VerboseLogging)
-					log.Debug("Wrapper BeginWrite called");
-				var task = WriteAsync(buffer, offset, count);
-				var result = new TaskAsyncResult(task, state);
-				if (null != callback)
-					task.ContinueWith(t => callback(result));
-
-				return result;
-			}
+			// NOTE: no BeginRead/BeginWrite/EndRead/EndWrite overrides. Stream's built-in APM bridge
+			// (TaskToApm) wraps our ReadAsync/WriteAsync implementations, which is what SslStream uses
+			// anyway. The hand-rolled IAsyncResult that used to live here relied on
+			// Task's IAsyncResult.AsyncWaitHandle, which throws NotSupportedException on modern .NET.
 
 			public override bool CanRead => _connection._outsideStream.CanRead;
 
@@ -150,30 +104,6 @@ namespace TDSProxy
 				{
 					base.Dispose(disposing);
 				}
-			}
-
-			public override int EndRead(IAsyncResult asyncResult)
-			{
-				if (VerboseLogging)
-					log.Debug("Wrapper EndRead called");
-				if (null == asyncResult)
-					throw new ArgumentNullException(nameof(asyncResult));
-				var t = asyncResult as TaskAsyncResult;
-				return t?.Task is Task<int> taskInt
-					       ? taskInt.Result
-					       : throw new ArgumentException("Not an IAsyncResult for a read operation",
-					                                     nameof(asyncResult));
-			}
-
-			public override void EndWrite(IAsyncResult asyncResult)
-			{
-				if (VerboseLogging)
-					log.Debug("Wrapper EndWrite called");
-				if (null == asyncResult)
-					throw new ArgumentNullException(nameof(asyncResult));
-				var t = asyncResult as TaskAsyncResult ??
-				        throw new ArgumentException("Not an IAsyncResult for a write operation", nameof(asyncResult));
-				t.Task.Wait();
 			}
 
 			public override void Flush()
@@ -539,13 +469,12 @@ namespace TDSProxy
 				{
 					_state = StateEnum.Login;
 
+					// NOTE: HashAlgorithm/HashStrength/CipherAlgorithm/CipherStrength on SslStream are
+					// obsolete on modern .NET; the negotiated cipher suite describes the whole combination.
 					log.DebugFormat(
-						"Established {0} session using {1}({2})-{3}({4}) with {5}",
+						"Established {0} session using cipher suite {1} with {2}",
 						_outsideSSL.SslProtocol,
-						_outsideSSL.HashAlgorithm,
-						_outsideSSL.HashStrength,
-						_outsideSSL.CipherAlgorithm,
-						_outsideSSL.CipherStrength,
+						_outsideSSL.NegotiatedCipherSuite,
 						_outsideEP);
 
 					var login7 = await ReadLogin7FromClient().ConfigureAwait(false);
