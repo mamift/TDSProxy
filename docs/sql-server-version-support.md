@@ -10,6 +10,10 @@ What it *is* coupled to is not the server version but the shape of the **login r
 
 Line references below are against commit `d7cc7cc` (`feature/modern-dotnet`).
 
+For SQL Server 2025 specifically — including why TDS 8.0 ("strict encryption") is the one thing this
+proxy cannot serve, and what it would take to change that — see
+[SQL Server 2025 compatibility and the TDS 8.0 implementation plan](sql-server-2025-tds-8.md).
+
 ## Summary
 
 | Connection phase | Version-aware? | Notes |
@@ -166,13 +170,16 @@ Because the proxy terminates TLS toward the client and speaks plaintext to the s
 
 ## Practical compatibility
 
-* **Servers**: SQL Server 2000 → 2022, plus Azure SQL, are all expected to work on the wire. There is
-  no live-server compatibility matrix in this repository — these conclusions come from the code paths
-  above, and the unit tests only exercise message parsing/layout, not a real server.
+* **Servers**: SQL Server 2000 → 2025, plus Azure SQL, are all expected to work on the wire, as long as
+  the server is not configured to require TDS 8.0 / strict encryption — see
+  [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). There is no live-server compatibility matrix
+  in this repository — these conclusions come from the code paths above, and the unit tests only
+  exercise message parsing/layout, not a real server.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers. Clients using integrated
   security or federated auth are rejected by design.
-* **Not supported**: pre-TDS-7 clients (SQL Server 6.5 and earlier, which have no pre-login message).
+* **Not supported**: pre-TDS-7 clients (SQL Server 6.5 and earlier, which have no pre-login message), and
+  TDS 8.0 "strict encryption" clients (`Encrypt=strict`), which send TLS before pre-login.
 
 ## Diagnosing a "Login denied"
 
