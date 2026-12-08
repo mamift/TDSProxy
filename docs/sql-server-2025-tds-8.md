@@ -49,6 +49,9 @@ Progress is tracked in [project-docs/done/tds8-implementation.md](../project-doc
         SQL Server 2025, with certificate validation against the proxy's generated certificate.
   - [x] `serverEncryption="mandatory"` against a Testcontainers SQL Server 2022 instance with
         `Force Encryption = Yes`, plus the rejection path when the server leg is `optional`.
+  - [x] Performance benchmark of the two-TLS-leg hot paths (`src/TDSProxyBenchmarks`, results in
+        [project-docs/benchmarks/tds8-tls-2026-12-08.md](../project-docs/benchmarks/tds8-tls-2026-12-08.md));
+        `serverEncryption="optional"` remains the default.
 
 ## Findings
 
@@ -398,9 +401,13 @@ listed in this document.
   also pin certificates, the proxy is out of the picture by design. Supporting TDS 8.0 is therefore as
   much a certificate-distribution decision as an engineering one, and it should be surfaced to whoever
   owns the deployment before strict mode is turned on.
-* **Two TLS sessions per connection.** CPU cost roughly doubles in strict mode; the packet-forwarding
-  hot path also gains a decrypt/encrypt cycle on both legs. Worth a benchmark before defaulting anything
-  to strict.
+* **Two TLS sessions per connection.** The 2026-12-08 benchmark quantifies this: two TLS legs cost
+  about 40% of download throughput, 31% of upload throughput, 11% of `SELECT 1` latency and 5% of
+  connection setup, while proxy CPU per MiB downloaded rises by 53%. The server leg is the expensive
+  half. Strict is within 3.2% of 7.x TLS on both legs on every workload and within 0.1% on download
+  CPU, so the number of TLS sessions matters more than the TDS version; `optional` stays the default
+  and `strict` is recommended only when both legs must be encrypted. See
+  [the benchmark](../project-docs/benchmarks/tds8-tls-2026-12-08.md).
 * **Phase 0 resolved the wire details for ODBC Driver 18.7 and SQL Server 2025 CU11.** The
   Testcontainers suite now adds Microsoft.Data.SqlClient in strict mode on the same server and ODBC 18.7
   `-N s` against both server-leg modes, which widens the evidence. Other drivers and builds may still

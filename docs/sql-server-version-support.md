@@ -206,6 +206,19 @@ server leg and by the first byte on the wire for the client leg:
 * `src/TDSProtocol/SSLPacket.cs` contains a record-layer version table that maps up to TLS 1.2
   (`0x0303`); it is unused by the proxy and only relevant to consumers of the library.
 
+### Performance
+
+`serverEncryption` is a performance choice as well as a security one. The 2026-12-08 benchmark
+(`src/TDSProxyBenchmarks`, results in
+[project-docs/benchmarks/tds8-tls-2026-12-08.md](../project-docs/benchmarks/tds8-tls-2026-12-08.md))
+measured two TLS legs against a plaintext baseline: about 40% lower download throughput, 31% lower
+upload throughput, 11% higher `SELECT 1` latency and 5% higher connection setup, with 53% more proxy
+CPU per MiB downloaded. The server leg is the expensive half; client-leg-only TLS costs 6-9% of
+download throughput and about 1% of connection setup. Strict and 7.x TLS on both legs are within 3.2%
+of each other on every workload and within 0.1% on download CPU, so the number of TLS sessions matters
+more than the TDS version. `optional` stays the default; see the benchmark for the full tables and
+caveats.
+
 ## Practical compatibility
 
 * **Servers**: SQL Server 2000 → 2025, plus Azure SQL, work on the wire with the default

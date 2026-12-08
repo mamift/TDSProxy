@@ -135,9 +135,18 @@ Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, wi
 - `TestCertificate` now adds subject alternative names for `tdsproxy.test`, `localhost`, `host.docker.internal` and `127.0.0.1`, so the strict driver also accepts the hostname used by the tests. `AssertOdbcLoginAsync` passes `-C` only for the 7.x modes; the strict tests rely on the installed trust anchor.
 - `SqlServer2025IntegrationTests.TestOdbcStrictClientThroughPlaintextServerLeg` repeats the strict login with `serverEncryption="optional"`, covering ODBC 18.7's strict client leg against a plaintext 7.x server leg.
 
+## Two-leg TLS benchmark (2026-12-08)
+
+- New `src/TDSProxyBenchmarks` console project and a first recorded result in [tds8-tls-2026-12-08.md](../benchmarks/tds8-tls-2026-12-08.md). The host starts SQL Server 2025 CU11 with Testcontainers, starts the proxy in its own process, and drives one client process per scenario/workload so proxy CPU is measured without the benchmark or Docker in the same process. Logging is captured only while the connection is established and disabled before the measured window.
+- Two complete runs in opposite scenario orders measured `plaintext`, `tds7-client`, `strict-client`, `tds7-server`, `strict-server`, `tds7-both`, `strict-both`, `direct-plaintext` and `direct-strict` for download, upload, `SELECT 1` latency and connection setup.
+- Result: two TLS legs cost about 40% of download throughput (133.1 -> 80.4 MiB/s), 31% of upload throughput (171.3 -> 118.5 MiB/s), 11% of `SELECT 1` latency (732 -> 811 us) and 5% of connection setup (95.5 -> 100.5 ms), with 53% more proxy CPU per MiB downloaded (18.00 -> 27.50 ms/MiB). The server leg is the expensive one: client-only TLS costs 6-9% of download throughput and about 1% of connect time, while server-only TLS costs 30-33% of download throughput and 3-5% of connect time.
+- Strict on both legs is within 3.2% of 7.x TLS on both legs for download, 0.3% for upload, 0.2% for ping and 1.6% for connect, and within 0.1% for download CPU. The recommendation is to keep `serverEncryption="optional"` as the default; strict is performance-neutral when policy requires both legs encrypted.
+- The benchmark's README documents the scenarios, workloads and caveats. The first two full reports and the 4096-byte packet-size sensitivity run live under the git-ignored `scratch/tds8-benchmark/`; the durable numbers are in the benchmark document.
+
 ## Verification
 
 - `dotnet build src/TDSProxy.sln` — succeeds with 0 warnings.
+- `dotnet run -c Release --project src/TDSProxyBenchmarks -- --iterations 5 --rounds 3 --pings 500 --connections 20 --output ...` — two complete runs with opposite scenario orders, plus a 4096-byte packet-size sensitivity run; the SQL Server container was reaped after each run. The reports are `scratch/tds8-benchmark/final-8000-ascending.md`, `final-8000-reversed.md` and `sensitivity-4096.md` (git-ignored); the durable numbers are in the benchmark document above.
 - `dotnet test src/TDSProxy.sln` — 74 tests pass: 41 in `TDSProtocolTests` (version levels, strict PRELOGIN/LOGIN7/`LOGINACK` fixtures, `ClampTo74`), 33 in `TDSProxyTests` (adapter wrapping/unwrapping in both directions, partial reads spanning packets, the raw-record switch, a real TLS 1.3 handshake over the packet adapters, the listener configuration round-trip, the Docker-free handshake suite including the `Required` acceptance, `requireClientTds8`, 9 SQL Server 2025 tests, 6 SQL Server 2022 regression tests and 3 force-encryption tests).
 - `dotnet test ... --filter FullyQualifiedName~SqlServer2022RegressionTests` — 6/6 pass in about 9 seconds from a warm image; the 2025 class passes 9/9 in about 11 seconds; the forced 2022 class passes 3/3 in about 11 seconds. `docker ps` is empty afterwards, so all three Testcontainers instances are reaped.
 - Live, against the dockerised strict SQL Server 2025 CU11 (`17.0.5065.9`, `network.forcestrict=1`) and the proxy built from this branch: `sqlcmd -N s`, `-N m` and `-N o` all logged in through the proxy (`SELECT CONCAT('ok:', DB_NAME())` returned `ok:master` for all three). The server-leg log shows `Established TDS 8.0 strict TLS session with server ... using Tls13, cipher suite TLS_AES_256_GCM_SHA384, ALPN 'tds/8.0'`.
@@ -148,5 +157,6 @@ Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, wi
 
 ## Next tasks
 
-1. Benchmark the two-TLS-leg hot path (CPU and throughput) before recommending `serverEncryption="strict"` as a deployment default.
+1. Add a concurrent-client scalability benchmark: the current benchmark is one connection at a time and measures per-connection cost, not saturation.
 2. Add a TLS 1.2-only server scenario, since SQL Server 2025 tested TLS 1.3 by default and older servers may negotiate 1.2 for the tunnelled handshake.
+3. Separate proxy CPU from .NET runtime overhead with an EventPipe or native measurement, and measure SQL Server's TLS CPU alongside the proxy's for the server-leg scenarios.

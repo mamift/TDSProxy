@@ -20,7 +20,9 @@ namespace TDSProxy
 		public static bool VerboseLogging { get; private set; }
 		public static bool VerboseLoggingInWrapper { get; private set; }
 		public static bool SkipLoginProcessing { get; private set; }
-		public static bool AllowUnencryptedConnections { get; private set; }
+		// Internal setter so tests and benchmarks can exercise the plaintext client leg without
+		// loading a configuration file or passing service command-line arguments.
+		public static bool AllowUnencryptedConnections { get; internal set; }
 
 		private readonly HashSet<TDSListener> _listeners = new HashSet<TDSListener>();
 
