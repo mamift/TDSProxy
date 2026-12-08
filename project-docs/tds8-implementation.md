@@ -41,6 +41,7 @@ Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, wi
 
 - `dotnet test src/TDSProtocolTests/TDSProtocolTests.csproj` — all 37 tests pass (the three new test methods are `TdsVersionLevelTests.TestLevelOf` with eight `DataRow` cases plus two layout assertions, `TDSLogin7MessageTests.TestTds80Login7RoundTripKeepsFeatureExt` and `TDSPreLoginMessageTests.TestTds80StrictEncryptionRoundTrip`). The round-trip test fails against the pre-fix code (the `FeatureExt` block came back null), which is the regression guard for the strict LOGIN7 bug.
 - `dotnet build src/TDSProxy.sln` — solution builds.
+- A throwaway .NET probe (not checked in) confirmed the runtime mechanics the strict path relies on: `Socket.ReceiveAsync(..., SocketFlags.Peek, ct)` leaves the ClientHello unconsumed so a subsequent `SslStream` handshake sees it, ALPN `tds/8.0` negotiates on both ends, TDS-like data flows inside the session, and `SslStream.ShutdownAsync` completes the close. This is not a test of `TDSConnection` itself.
 - No live-server test was possible. The 7.x path is unchanged by construction (the discriminator peek is non-destructive and the handshake code below it is untouched), but a regression pass against a real SQL Server 7.x/7.4 instance is still recommended.
 
 ## Next tasks
