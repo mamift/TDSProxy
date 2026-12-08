@@ -45,6 +45,8 @@ Progress is tracked in [project-docs/done/tds8-implementation.md](../project-doc
   - [x] TDS 7.x regression pass against a Testcontainers SQL Server 2022 instance.
   - [x] ODBC Driver 18.7 tunnelled-handshake tests (the container's `sqlcmd`) against both SQL Server
         2022 and 2025.
+  - [x] ODBC Driver 18.7 strict-mode logins (`sqlcmd -N s`) through strict and plaintext server legs on
+        SQL Server 2025, with certificate validation against the proxy's generated certificate.
   - [x] `serverEncryption="mandatory"` against a Testcontainers SQL Server 2022 instance with
         `Force Encryption = Yes`, plus the rejection path when the server leg is `optional`.
 
@@ -149,7 +151,9 @@ as breaking changes. Two ways this reaches the proxy before anyone flips the ser
 * **Encryption defaults.** ODBC Driver 18 / OLE DB 19 / Microsoft.Data.SqlClient 4+ default
   `Encrypt=true` with certificate validation, and `sqlcmd`'s `-N` now defaults to mandatory. Because the
   proxy presents its own certificate, clients must trust it. In strict mode `TrustServerCertificate` is
-  *ignored*, so the proxy's certificate must be valid and hostname-matching — see the risks section.
+  *ignored*, so the proxy's certificate must be valid and hostname-matching — see the risks section. The
+  integration suite exercises exactly that: the generated proxy certificate carries SANs for the names
+  the tests use and is added to the SQL Server container's OpenSSL bundle before `sqlcmd -N s` runs.
 
 ## Implementation plan for TDS 8.0
 
@@ -346,7 +350,9 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   `TDSListener` with `Microsoft.Data.SqlClient`. It covers strict client + strict server leg (including
   MARS), strict client + plaintext server leg, and TDS 7.x `Encrypt=Mandatory` client +
   `serverEncryption=mandatory`, the last both with Microsoft.Data.SqlClient and with the container's
-  `sqlcmd` (ODBC Driver 18.7).
+  `sqlcmd` (ODBC Driver 18.7). ODBC 18.7 also runs `-N s` against both server-leg modes; because strict
+  ignores `-C`, the harness installs the proxy's generated certificate into the container's OpenSSL
+  bundle so the driver can validate it.
   The container and certificate are disposed by MSTest `ClassCleanup`; Testcontainers also registers a
   resource reaper for abandoned containers. Docker is therefore a prerequisite for `dotnet test`.
 * The TDS 7.x regression pass uses the same harness: `SqlServer2022RegressionTests` starts
@@ -377,9 +383,10 @@ that do not negotiate ALPN; `TDSConnectionIntegrationTests` drives a real listen
 strict and 7.x clients and fake strict/mandatory servers, including a fake server that answers
 `Required`; `SqlServer2022RegressionTests` adds the TDS 7.x regression pass with Microsoft.Data.SqlClient
 and `sqlcmd -N m` (ODBC Driver 18.7); `SqlServer2025IntegrationTests` covers MARS over the strict server
-leg with a strict client and ODBC 18.7 over the mandatory leg; `SqlServer2022ForceEncryptionTests` runs
+leg with a strict client, ODBC 18.7 over the mandatory leg, and ODBC 18.7 strict mode (`sqlcmd -N s`)
+through both the strict and plaintext server legs; `SqlServer2022ForceEncryptionTests` runs
 `serverEncryption="mandatory"` against a server with `Force Encryption = Yes`. `dotnet test
-src/TDSProxy.sln` now runs 72 tests: 41 protocol tests, 31 proxy/integration tests and three
+src/TDSProxy.sln` now runs 74 tests: 41 protocol tests, 33 proxy/integration tests and three
 Testcontainers SQL Server instances (two 2022, one 2025). No known coverage gaps remain for the scenarios
 listed in this document.
 
@@ -395,9 +402,10 @@ listed in this document.
   hot path also gains a decrypt/encrypt cycle on both legs. Worth a benchmark before defaulting anything
   to strict.
 * **Phase 0 resolved the wire details for ODBC Driver 18.7 and SQL Server 2025 CU11.** The
-  Testcontainers suite now adds Microsoft.Data.SqlClient in strict mode on the same server, which widens
-  the evidence. Other drivers and builds may still differ: the `0x08000000` LOGIN7 variant stays
-  supported defensively, and ALPN echo is deliberately not required.
+  Testcontainers suite now adds Microsoft.Data.SqlClient in strict mode on the same server and ODBC 18.7
+  `-N s` against both server-leg modes, which widens the evidence. Other drivers and builds may still
+  differ: the `0x08000000` LOGIN7 variant stays supported defensively, and ALPN echo is deliberately not
+  required.
 * **TDS 7.x clients tunnel only the handshake, and only the client's first record.** Live testing
   showed ODBC Driver 18.7 sending the ClientHello in PRELOGIN packets but its Finished and every later
   record as raw TLS. The packet adapter therefore switches to raw records as soon as the peer sends

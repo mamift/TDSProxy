@@ -217,8 +217,9 @@ server leg and by the first byte on the wire for the client leg:
   (`SqlServer2022RegressionTests`) and a second SQL Server 2022 with `Force Encryption = Yes`
   (`SqlServer2022ForceEncryptionTests`) with Testcontainers, covering `serverEncryption="strict"`,
   `"mandatory"` and `"optional"`, the TDS 7.x plaintext and mandatory paths with Microsoft.Data.SqlClient
-  and ODBC Driver 18.7 (`sqlcmd -N m`), MARS through both the 2022 mandatory and 2025 strict server legs,
-  and the rejection of an `optional` server leg by a forced server.
+  and ODBC Driver 18.7 (`sqlcmd -N m`), ODBC 18.7 strict mode (`sqlcmd -N s`) through both the strict and
+  plaintext server legs, MARS through both the 2022 mandatory and 2025 strict server legs, and the
+  rejection of an `optional` server leg by a forced server.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated

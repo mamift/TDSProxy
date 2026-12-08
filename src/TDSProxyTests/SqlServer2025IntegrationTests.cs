@@ -61,6 +61,18 @@ namespace TDSProxyTests
 		}
 
 		[TestMethod]
+		public async Task TestOdbcStrictClientThroughStrictServerLeg()
+		{
+			await _harness.AssertOdbcLoginAsync(ServerEncryptionMode.Strict, "s");
+		}
+
+		[TestMethod]
+		public async Task TestOdbcStrictClientThroughPlaintextServerLeg()
+		{
+			await _harness.AssertOdbcLoginAsync(ServerEncryptionMode.Optional, "s");
+		}
+
+		[TestMethod]
 		public async Task TestStrictClientSatisfiesRequireClientTds8()
 		{
 			await _harness.AssertLoginAsync(ServerEncryptionMode.Optional, SqlConnectionEncryptOption.Strict,

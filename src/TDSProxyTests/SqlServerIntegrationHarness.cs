@@ -68,6 +68,11 @@ namespace TDSProxyTests
 
 				await sqlServer.StartAsync();
 
+				// ODBC Driver 18 ignores TrustServerCertificate in strict mode and validates the proxy's
+				// client-leg certificate against the container's trust store. Add that certificate to the
+				// default OpenSSL bundle so sqlcmd -N s can reach the listener on the test host.
+				await TrustProxyCertificateAsync(sqlServer, certificate);
+
 				// The proxy deliberately refuses 'sa' logins before it invokes an authenticator, so the
 				// tests need a dedicated SQL login.
 				await sqlServer.ExecScriptAsync($"IF NOT EXISTS (SELECT 1 FROM sys.sql_logins WHERE name = N'{LoginName}') CREATE LOGIN [{LoginName}] WITH PASSWORD = '{LoginPassword}', CHECK_POLICY = OFF;");
@@ -131,9 +136,11 @@ namespace TDSProxyTests
 
 		/// <summary>
 		/// Logs in with the <c>sqlcmd</c> utility bundled in the SQL Server container, which uses Microsoft
-		/// ODBC Driver 18.7. That driver has its own tunnelled TLS behaviour: it sends the ClientHello inside
-		/// PRELOGIN packets but the Finished message and later records as raw TLS, so this covers a second
-		/// implementation of the 7.x handshake besides Microsoft.Data.SqlClient.
+		/// ODBC Driver 18.7. For TDS 7.x that driver has its own tunnelled TLS behaviour: it sends the
+		/// ClientHello inside PRELOGIN packets but the Finished message and later records as raw TLS, so
+		/// this covers a second implementation of the 7.x handshake besides Microsoft.Data.SqlClient. With
+		/// <c>-N s</c> it speaks TDS 8.0 strict and validates the proxy's certificate, ignoring
+		/// <c>TrustServerCertificate</c>.
 		/// </summary>
 		/// <param name="serverEncryption">How the proxy should protect its connection to SQL Server.</param>
 		/// <param name="encryptionOption">The sqlcmd <c>-N</c> value: <c>o</c>, <c>m</c> or <c>s</c>.</param>
@@ -144,13 +151,19 @@ namespace TDSProxyTests
 			using var listener = CreateListener(service, serverEncryption, false);
 			var sqlCmd = await _sqlServer.GetSqlCmdFilePathAsync();
 
-			var result = await _sqlServer.ExecAsync(new[]
+			var arguments = new List<string>
 			{
 				sqlCmd,
 				"-S", $"host.docker.internal,{listener.LocalEndPoint.Port}",
 				"-U", LoginName,
-				"-P", LoginPassword,
-				"-C",
+				"-P", LoginPassword
+			};
+			// Strict mode ignores -C and always validates the certificate; the container trusts the proxy
+			// certificate through the CA bundle installed by StartAsync, which is the stricter path.
+			if (encryptionOption != "s")
+				arguments.Add("-C");
+			arguments.AddRange(new[]
+			{
 				"-N", encryptionOption,
 				"-d", "master",
 				"-b",
@@ -159,8 +172,14 @@ namespace TDSProxyTests
 				"-Q", "SET NOCOUNT ON; SELECT CONCAT('ok:', DB_NAME())"
 			});
 
+			var result = await _sqlServer.ExecAsync(arguments);
+
 			Assert.AreEqual(0L, result.ExitCode, $"sqlcmd failed: {result.Stderr}{result.Stdout}");
 			StringAssert.Contains(result.Stdout, "ok:master");
+			if (encryptionOption == "s")
+				Assert.IsTrue(
+					capture.Messages.Any(message => message.Contains("opened with a TLS ClientHello; using TDS 8.0 strict handshake")),
+					"Expected the proxy to take its TDS 8.0 strict path for the client leg.");
 			AssertServerLegMode(capture.Messages, serverEncryption);
 		}
 
@@ -226,6 +245,17 @@ namespace TDSProxyTests
 			}
 		}
 
+
+		private static async Task TrustProxyCertificateAsync(MsSqlContainer sqlServer, X509Certificate2 certificate)
+		{
+			var bundle = await sqlServer.ReadFileAsync("/etc/ssl/certs/ca-certificates.crt");
+			var trustedCertificate = CreateCertificatePem(certificate);
+			var combined = new byte[bundle.Length + trustedCertificate.Length];
+			Buffer.BlockCopy(bundle, 0, combined, 0, bundle.Length);
+			Buffer.BlockCopy(trustedCertificate, 0, combined, bundle.Length, trustedCertificate.Length);
+			await sqlServer.CopyAsync(combined, "/etc/ssl/certs/ca-certificates.crt", 0, 0,
+				UnixFileModes.UserRead | UnixFileModes.GroupRead | UnixFileModes.OtherRead);
+		}
 
 		private static byte[] CreateMsSqlConf(bool forceEncryption) =>
 			System.Text.Encoding.ASCII.GetBytes(
