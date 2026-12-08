@@ -187,10 +187,14 @@ namespace TDSProxy
 				// ReSharper disable once ObjectCreationAsStatement -- constructed object registers itself
 				new TDSConnection(_service, this, readClient, ForwardTo);
 			}
-			catch (ObjectDisposedException) { /* We're shutting down, ignore */ }
+			catch (ObjectDisposedException)
+			{
+				// We're shutting down, ignore.
+			}
 			catch (Exception e)
 			{
-				log.Fatal("Error in AcceptConnection.", e);
+				if (!_stopped)
+					log.Fatal("Error in AcceptConnection.", e);
 			}
 
 			// Listen for next connection -- Do this here so we accept new connections even if this attempt to accept failed.
