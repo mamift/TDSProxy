@@ -11,7 +11,7 @@ Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, wi
 - [x] **Phase 2 — Accept strict clients (client leg).** A TLS ClientHello as the first byte now drives a TLS-first handshake with ALPN `tds/8.0`, PRELOGIN and LOGIN7 are read from inside the TLS stream, and the server leg remains plaintext TDS 7.x.
 - [x] **Phase 3 — Talk strict to the server (server leg).** Completed on 2026-12-08. Listener settings `serverEncryption` (`optional` | `mandatory` | `strict`), `serverTrustCertificate` and `serverHostNameInCertificate`; a TLS client on the server leg with ALPN `tds/8.0` for `strict` and the tunnelled 7.x handshake for `mandatory`; a mode-aware PRELOGIN response check; and the LOGIN7 clamp is only applied to non-strict server legs. Verified end to end against the dockerised strict SQL Server 2025 instance for `sqlcmd -N s`, `-N m` and `-N o`, plus negative certificate-validation runs.
 - [x] **Phase 4 — Normalize TDS version handling.** `TdsVersionLevel` / `TdsVersions` map the LOGIN7 version DWORD to a semantic level so that both `0x74000004` and `0x08000000` take the 7.4 structural paths. All raw comparisons in `TDSLogin7Message`, `TDSDoneToken` and `TDSMessageToken` were replaced, and the short `0x7200000` literal in `TDSMessageToken` was corrected.
-- [ ] **Phase 5 — Config, tests, docs.** Partially done. Unit tests cover the version normalisation, strict PRELOGIN parsing, a captured strict LOGIN7 round-trip, a captured strict server PRELOGIN response, a captured `LOGINACK`, the packet adapter in both directions and the new listener settings. The server-leg settings exist and both documents describe the client- and server-leg behaviour. Still outstanding: `requireClientTds8`, fake strict client/server integration tests and a `.NET` integration suite that drives two real `TDSConnection`s.
+- [ ] **Phase 5 — Config, tests, docs.** Partially done. Unit tests cover the version normalisation, strict PRELOGIN parsing, a captured strict LOGIN7 round-trip, a captured strict server PRELOGIN response, a captured `LOGINACK`, the packet adapter in both directions and the new listener settings. A Testcontainers suite now starts SQL Server 2025 and runs a real `TDSListener` in three transport combinations. The server-leg settings exist and both documents describe the client- and server-leg behaviour. Still outstanding: `requireClientTds8`, fake strict client/server integration tests and a non-container `.NET` integration suite that drives two real `TDSConnection`s.
 
 ## What changed in this session
 
@@ -65,17 +65,42 @@ Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, wi
 - New `src/TDSProxyTests` project (MSTest, `InternalsVisibleTo` from `TDSProxy`): adapter write wrapping, reads for both packet types, partial reads spanning packets, non-wrapping pass-through, the raw-record switch, a real TLS 1.3 handshake through packet-wrapping adapters on both sides, and a configuration round-trip of the new listener attributes.
 - `src/TDSProxy.sln` now contains the test project.
 
+## Testcontainers integration suite (2026-12-08)
+
+### Container and certificate
+
+- New `src/TDSProxyTests/SqlServer2025IntegrationTests.cs` uses the official `Testcontainers.MsSql` module (4.17.0) with `mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04`. The container is started once per test class in `[ClassInitialize]` and disposed in `[ClassCleanup]`; Testcontainers also manages a resource reaper for abandoned containers.
+- The class generates one self-signed RSA certificate and uses it for both ends: the proxy presents it on the client leg, and its PEM certificate/key are copied into `/var/opt/mssql/certs/` for SQL Server. The files are mapped with the container's `mssql` UID/GID (10001), and an `mssql.conf` is mapped to `/var/opt/mssql/mssql.conf` with `forceencryption = 0` plus `tlscert`/`tlskey`.
+- Keeping `forceencryption = 0` is deliberate: SQL Server still accepts TDS 8.0 strict because a certificate is configured, while also accepting a plaintext PRELOGIN from the proxy's `optional` server leg. That lets one container cover strict, plaintext and classic TLS server legs without a second image.
+- `sqlcmd` readiness and SQL logins use the `sa` account, but the proxy refuses `sa` before calling an authenticator, so the test creates `tdsproxy_test` with `CHECK_POLICY = OFF` after startup and connects through the proxy with that login.
+
+### Tests
+
+- `TestStrictClientThroughStrictServerLeg`: Microsoft.Data.SqlClient `Encrypt=Strict` -> proxy strict client leg -> proxy `serverEncryption=strict` -> SQL Server TDS 8.0.
+- `TestStrictClientThroughPlaintextServerLeg`: the same strict client -> `serverEncryption=optional`, which also exercises the strict LOGIN7 clamp and a plaintext TDS 7.x server leg.
+- `TestTds7ClientThroughMandatoryServerLeg`: SqlClient `Encrypt=Mandatory` -> proxy 7.x client leg -> proxy `serverEncryption=mandatory` -> SQL Server's tunnelled TLS handshake.
+- Each test captures the proxy's log4net output for the connection and asserts the server leg actually took the expected path: `Established TDS 8.0 strict TLS session with server` for `strict`, `Established TDS 7.x TLS session with server` for `mandatory`, and neither for `optional`. This prevents a regression that silently falls back to plaintext against a server which happens to accept it.
+- Strict SqlClient ignores `TrustServerCertificate` and always validates the certificate, so the tests pin the generated certificate with `ServerCertificate=<temp file>` instead. The same property is used for all three modes so the tests stay comparable.
+- The test project has its own `log4net.config` (console, Debug) so a failure prints the proxy's handshake log in the MSTest output.
+
+### Supporting changes
+
+- `TDSListener` gained an internal constructor that accepts an `X509Certificate2`, bypassing the certificate-store lookup, and a `LocalEndPoint` property. Tests bind port 0 and read the assigned port back.
+- `TDSListener.AcceptConnection` now returns quietly when the listener has been stopped and guards the re-arm `BeginAcceptTcpClient` against `ObjectDisposedException`/`InvalidOperationException`. Without this, disposing a listener after a test raised an asynchronous fatal log from a background accept callback.
+- `AuthenticatorCollection` gained a public `Add(AuthenticatorElement)` so configuration can be built in code, which is what the integration tests do.
+
 ## Verification
 
 - `dotnet build src/TDSProxy.sln` — succeeds with 0 warnings.
-- `dotnet test src/TDSProxy.sln` — 49 tests pass: 41 in `TDSProtocolTests` (version levels, strict PRELOGIN/LOGIN7/`LOGINACK` fixtures, `ClampTo74`) and 8 in the new `TDSProxyTests` (adapter wrapping/unwrapping in both directions, partial reads spanning packets, the raw-record switch, a real TLS 1.3 handshake over the packet adapters, and the listener configuration round-trip).
+- `dotnet test src/TDSProxy.sln` — 52 tests pass: 41 in `TDSProtocolTests` (version levels, strict PRELOGIN/LOGIN7/`LOGINACK` fixtures, `ClampTo74`), 8 in `TDSProxyTests` (adapter wrapping/unwrapping in both directions, partial reads spanning packets, the raw-record switch, a real TLS 1.3 handshake over the packet adapters, and the listener configuration round-trip), and 3 in `SqlServer2025IntegrationTests` (strict/strict, strict/plaintext and 7.x mandatory/mandatory through a real `TDSListener` and a Testcontainers SQL Server 2025).
 - Live, against the dockerised strict SQL Server 2025 CU11 (`17.0.5065.9`, `network.forcestrict=1`) and the proxy built from this branch: `sqlcmd -N s`, `-N m` and `-N o` all logged in through the proxy (`SELECT CONCAT('ok:', DB_NAME())` returned `ok:master` for all three). The server-leg log shows `Established TDS 8.0 strict TLS session with server ... using Tls13, cipher suite TLS_AES_256_GCM_SHA384, ALPN 'tds/8.0'`.
 - Certificate validation, against the same instance: with `serverTrustCertificate="false"`, `serverHostNameInCertificate="tds8-sql"` and the test CA exposed via `SSL_CERT_FILE`, the strict login succeeds; with `serverHostNameInCertificate="bogus.example"` it fails; with no CA it fails with `RemoteCertificateNameMismatch, RemoteCertificateChainErrors`. The proxy logs the failure from `AuthenticateWithServerAsync` before dropping the client connection.
 - Phase 0 spike results (nine captured scenarios, tampered `ENCRYPTION`/`TDSVersion` probes) still stand; the probe scripts and captures live under `scratch/tds8-probe/` and are not committed.
-- Not yet tested end to end: `mandatory` (the strict-only instance closes a plaintext PRELOGIN), MARS through either TLS leg, and a real 7.x server after the adapter changes.
+- Not yet tested end to end: MARS through either TLS leg, and a real 7.x server after the adapter changes.
+- The integration suite requires a working Docker daemon and pulls the SQL Server 2025 CU11 image on first run (about 15 seconds from a warm image, a few minutes cold). It runs as part of `dotnet test src/TDSProxy.sln`; there is no opt-in test category yet.
 
 ## Next tasks
 
 1. Phase 5 remainder: `requireClientTds8` (the Force-Strict-Encryption analogue for clients), fake strict client/server integration tests, and an integration suite that drives two real `TDSConnection`s through a fake server.
-2. Run `serverEncryption="mandatory"` end to end against a non-strict SQL Server 2022/2025 instance with `Force Encryption = Yes`.
+2. Run `serverEncryption="mandatory"` against a real pre-2025 SQL Server (2019/2022) with `Force Encryption = Yes`, to exercise a server build other than 2025.
 3. Regression pass of the TDS 7.x tunnelled handshake (and MARS) against a real 7.x server — ODBC's raw-Finished behaviour was the surprise of Phase 3, and other drivers may differ again.

@@ -19,8 +19,9 @@ version behaviour of the proxy as it exists today.
   a server that enforces strict encryption with `serverEncryption="strict"`, validating the server
   certificate against the platform trust store.
 * **Classic TLS to the server (`serverEncryption="mandatory"`) is implemented too**, using the
-  TDS 7.x tunnelled handshake in the opposite direction. It is unit-tested at the adapter level but was
-  not exercised end to end, because the only live strict instance rejects a plaintext PRELOGIN.
+  TDS 7.x tunnelled handshake in the opposite direction. It was initially adapter-tested only because
+  the first live strict instance rejected a plaintext PRELOGIN; the Testcontainers suite now exercises
+  it end to end.
 * Strict is opt-in on the server today (`Force Strict Encryption` defaults to off), but SQL Server 2025
   widened TDS 8.0 support across the in-box toolchain, so the direction of travel is clear.
 
@@ -35,8 +36,10 @@ Progress is tracked in [project-docs/tds8-implementation.md](../project-docs/tds
 - [x] Phase 3 — talk strict to the server (server leg)
 - [x] Phase 4 — normalize TDS version handling
 - [ ] Phase 5 — config, integration tests, live smoke test, docs. The server-leg settings, the live
-      proxy run against a strict SQL Server 2025 and the unit tests are done; `requireClientTds8` and
-      fake strict client/server integration tests remain.
+      proxy run against a strict SQL Server 2025, the Testcontainers SQL Server suite and the unit tests
+      are done; `requireClientTds8` and fake strict client/server integration tests remain.
+  - [x] Testcontainers SQL Server 2025 integration suite (strict/strict, strict/plaintext and 7.x
+        mandatory/mandatory through a real listener).
 
 ## Findings
 
@@ -281,9 +284,10 @@ Implemented on 2026-12-08; the details and live evidence are in
   `tds/8.0` and served logins through the proxy for all three client encryption modes (`sqlcmd -N s`,
   `-N m` and `-N o`).
 * `mandatory` upgrades with the classic tunnelled handshake after the server's PRELOGIN response, reusing
-  the packet adapter in the opposite direction. The strict-only test instance closes a plaintext
-  PRELOGIN, so this mode could not be exercised end to end; it is covered by adapter and TLS round-trip
-  tests only.
+  the packet adapter in the opposite direction. The first strict-only test instance closed a plaintext
+  PRELOGIN, so the mode was initially covered by adapter and TLS round-trip tests only; the
+  Testcontainers suite now exercises it end to end against a SQL Server 2025 instance that accepts
+  plaintext PRELOGIN and honours a client's request for TLS.
 * PRELOGIN is mode-aware: `strict` ignores the server's `ENCRYPTION` answer, `mandatory` requires
   `On`/`Required`, and `optional` keeps the old "server requires encryption" rejection. A strict server
   leg is told `NotSupported` (what SQL Server 2025 answers itself), a mandatory one `On`.
@@ -329,6 +333,13 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   the `TDSMessageToken` 7.2 off-by-a-hex-digit fix.
 * Integration tests: a fake strict server (TLS-first listener) and a fake strict client, verifying
   detection on `0x16`, ALPN negotiation, and that the 7.x path is untouched.
+* Containerised integration tests: `src/TDSProxyTests/SqlServer2025IntegrationTests.cs` uses
+  `Testcontainers.MsSql` to start SQL Server 2025 CU11 on the host Docker daemon, bakes a generated
+  certificate and an `mssql.conf` into `/var/opt/mssql`, creates a non-`sa` SQL login, and drives a real
+  `TDSListener` with `Microsoft.Data.SqlClient`. It covers strict client + strict server leg, strict
+  client + plaintext server leg, and TDS 7.x `Encrypt=Mandatory` client + `serverEncryption=mandatory`.
+  The container and certificate are disposed by MSTest `ClassCleanup`; Testcontainers also registers a
+  resource reaper for abandoned containers. Docker is therefore a prerequisite for `dotnet test`.
 * Live smoke test through the actual proxy against SQL Server 2025 with `Force Strict Encryption = Yes`
   using `sqlcmd -N s`, plus a regression pass against a 7.x instance (`-N o`). Phase 0 already completed
   the strict login against SQL Server 2025, both directly and through a throwaway TLS-terminating proxy,
@@ -339,9 +350,9 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   "supported" and document the new settings.
 
 Progress (2026-12-08): the server-leg settings, the `TDSProxyTests` project (adapter, TLS round-trip,
-configuration round-trip) and the live smoke test are done, and both documents are updated. Still open:
-`requireClientTds8`, fake strict client/server integration tests, and a `TDSConnection`-level integration
-suite.
+configuration round-trip), the live smoke test and the Testcontainers SQL Server 2025 suite are done, and
+both documents are updated. Still open: `requireClientTds8`, fake strict client/server integration tests,
+and a `TDSConnection`-level integration suite that does not depend on SQL Server.
 
 ### Risks and open questions
 
@@ -354,10 +365,10 @@ suite.
 * **Two TLS sessions per connection.** CPU cost roughly doubles in strict mode; the packet-forwarding
   hot path also gains a decrypt/encrypt cycle on both legs. Worth a benchmark before defaulting anything
   to strict.
-* **Phase 0 resolved the wire details for ODBC Driver 18.7 and SQL Server 2025 CU11.** Other drivers
-  and builds may still differ: the `0x08000000` LOGIN7 variant stays supported defensively, and ALPN
-  echo is deliberately not required. A regression run with a second driver (e.g. Microsoft.Data.SqlClient
-  strict mode) would widen the evidence.
+* **Phase 0 resolved the wire details for ODBC Driver 18.7 and SQL Server 2025 CU11.** The
+  Testcontainers suite now adds Microsoft.Data.SqlClient in strict mode on the same server, which widens
+  the evidence. Other drivers and builds may still differ: the `0x08000000` LOGIN7 variant stays
+  supported defensively, and ALPN echo is deliberately not required.
 * **TDS 7.x clients tunnel only the handshake, and only the client's first record.** Live testing
   showed ODBC Driver 18.7 sending the ClientHello in PRELOGIN packets but its Finished and every later
   record as raw TLS. The packet adapter therefore switches to raw records as soon as the peer sends

@@ -17,8 +17,8 @@ What it *is* coupled to is not the server version but the shape of the **login r
 
 Line references below are against commit `d7cc7cc` (`feature/modern-dotnet`).
 
-For SQL Server 2025 specifically — including which TDS 8.0 work is done and which server-leg work is
-still outstanding — see [SQL Server 2025 compatibility and the TDS 8.0 implementation plan](sql-server-2025-tds-8.md).
+For SQL Server 2025 specifically — including TDS 8.0 status and remaining work — see
+[SQL Server 2025 compatibility and the TDS 8.0 implementation plan](sql-server-2025-tds-8.md).
 
 ## Summary
 
@@ -208,7 +208,9 @@ server leg and by the first byte on the wire for the client leg:
   `serverEncryption="optional"`. A server that requires TDS 8.0 / strict encryption needs
   `serverEncryption="strict"` — see [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). That
   combination has been exercised end to end: a dockerised SQL Server 2025 CU11 instance with
-  `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`.
+  `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`, and
+  `SqlServer2025IntegrationTests` now starts SQL Server 2025 with Testcontainers on every `dotnet test`
+  run to cover `serverEncryption="strict"`, `"mandatory"` and `"optional"` through a real listener.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated
