@@ -52,6 +52,10 @@ Progress is tracked in [project-docs/done/tds8-implementation.md](../project-doc
   - [x] Performance benchmark of the two-TLS-leg hot paths (`src/TDSProxyBenchmarks`, results in
         [project-docs/benchmarks/tds8-tls-2026-12-08.md](../project-docs/benchmarks/tds8-tls-2026-12-08.md));
         `serverEncryption="optional"` remains the default.
+  - [x] Concurrent-client scalability benchmark (`--concurrency 1,2,4,8`, results in
+        [project-docs/benchmarks/tds8-scalability-2026-12-08.md](../project-docs/benchmarks/tds8-scalability-2026-12-08.md)):
+        about 4.1x at eight OLTP clients, within 6% across TLS modes; bulk throughput is capped by the
+        2-vCPU SQL Server container.
 
 ## Findings
 

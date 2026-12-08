@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -10,8 +11,10 @@ namespace TDSProxyBenchmarks
 {
 	/// <summary>
 	/// The client half of the benchmark. Each workload is an independent process so its managed heap,
-	/// thread pool and connection are not polluted by the previous scenario. The client reports its own
-	/// CPU time only as a diagnostic; the authoritative proxy cost is measured by the host process.
+	/// thread pool and connections are not polluted by the previous scenario. A workload runs one or
+	/// more concurrent workers, each with its own connection; their aggregate result is reported to the
+	/// host. The client reports its own CPU time only as a diagnostic; the authoritative proxy cost is
+	/// measured by the host process.
 	/// </summary>
 	internal static class BenchmarkClient
 	{
@@ -25,16 +28,16 @@ namespace TDSProxyBenchmarks
 			switch (options.Workload)
 			{
 				case "stream":
-					await RunStreamAsync(connectionString, options).ConfigureAwait(false);
+					await RunConcurrentAsync(options, () => StreamSession.CreateAsync(connectionString)).ConfigureAwait(false);
 					break;
 				case "upload":
 					await RunUploadAsync(connectionString, options).ConfigureAwait(false);
 					break;
 				case "ping":
-					await RunPingAsync(connectionString, options).ConfigureAwait(false);
+					await RunConcurrentAsync(options, () => PingSession.CreateAsync(connectionString, options.Pings)).ConfigureAwait(false);
 					break;
 				case "connect":
-					await RunConnectAsync(connectionString, options).ConfigureAwait(false);
+					await RunConcurrentAsync(options, () => Task.FromResult(new ConnectSession(connectionString, options.Connections))).ConfigureAwait(false);
 					break;
 				case "idle":
 					await RunIdleAsync(connectionString).ConfigureAwait(false);
@@ -72,37 +75,260 @@ namespace TDSProxyBenchmarks
 			return builder.ConnectionString;
 		}
 
-		private static async Task RunStreamAsync(string connectionString, BenchmarkOptions options)
+		private static async Task RunUploadAsync(string connectionString, BenchmarkOptions options)
 		{
-			await using var connection = new SqlConnection(connectionString);
-			await connection.OpenAsync().ConfigureAwait(false);
-			using var command = new SqlCommand(DownloadQuery, connection) {CommandTimeout = 0};
+			var payload = new byte[options.UploadBytes];
+			new Random(20261208).NextBytes(payload);
+			await RunConcurrentAsync(options, () => UploadSession.CreateAsync(connectionString, payload)).ConfigureAwait(false);
+		}
 
-			for (var i = 0; i < options.Warmups; i++)
-				await ReadPayloadAsync(command).ConfigureAwait(false);
-			Ready();
-
-			var elapsed = new double[options.Iterations];
-			var clientCpu = new double[options.Iterations];
-			long bytes = 0;
-			for (var i = 0; i < options.Iterations; i++)
+		/// <summary>
+		/// Runs <see cref="BenchmarkOptions.Concurrency"/> workers in parallel, each with its own
+		/// session and connection. Every measured iteration is gated so all workers start together;
+		/// the aggregate bytes, operations, CPU and latency samples are reported to the host.
+		/// </summary>
+		private static async Task RunConcurrentAsync<TSession>(BenchmarkOptions options, Func<Task<TSession>> createSession)
+			where TSession : WorkloadSession
+		{
+			var concurrency = Math.Max(1, options.Concurrency);
+			var sessions = new TSession[concurrency];
+			try
 			{
-				CollectGarbage();
-				var cpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
-				var stopwatch = Stopwatch.StartNew();
-				bytes += await ReadPayloadAsync(command).ConfigureAwait(false);
-				stopwatch.Stop();
-				clientCpu[i] = (Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
-				elapsed[i] = stopwatch.Elapsed.TotalMilliseconds;
+				for (var index = 0; index < concurrency; index++)
+					sessions[index] = await createSession().ConfigureAwait(false);
+
+				await Task.WhenAll(sessions.Select(session => session.WarmupAsync(options.Warmups))).ConfigureAwait(false);
+				Ready();
+
+				var elapsed = new double[options.Iterations];
+				var clientCpu = new double[options.Iterations];
+				var latencyMicros = new List<double>();
+				long bytes = 0;
+				long operations = 0;
+				var wall = Stopwatch.StartNew();
+				for (var iteration = 0; iteration < options.Iterations; iteration++)
+				{
+					CollectGarbage();
+					var cpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
+					var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+					var workers = new Task<WorkloadIteration>[concurrency];
+					for (var worker = 0; worker < concurrency; worker++)
+					{
+						var session = sessions[worker];
+						workers[worker] = Task.Run(async () =>
+						{
+							await gate.Task.ConfigureAwait(false);
+							return await session.RunIterationAsync().ConfigureAwait(false);
+						});
+					}
+
+					var stopwatch = Stopwatch.StartNew();
+					gate.SetResult(true);
+					var iterations = await Task.WhenAll(workers).ConfigureAwait(false);
+					stopwatch.Stop();
+					clientCpu[iteration] = (Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
+					elapsed[iteration] = stopwatch.Elapsed.TotalMilliseconds;
+					foreach (var result in iterations)
+					{
+						bytes += result.Bytes;
+						operations += result.Operations;
+						if (result.LatencyMicros.Length > 0)
+							latencyMicros.AddRange(result.LatencyMicros);
+					}
+				}
+				wall.Stop();
+
+				WriteResult(new
+				{
+					concurrency,
+					wallMs = wall.Elapsed.TotalMilliseconds,
+					elapsedMs = elapsed,
+					clientCpuMs = clientCpu,
+					bytes,
+					operations,
+					latencyMicros = latencyMicros.ToArray()
+				});
+			}
+			finally
+			{
+				foreach (var session in sessions)
+				{
+					if (session != null)
+						await session.DisposeAsync().ConfigureAwait(false);
+				}
+			}
+		}
+
+		private abstract class WorkloadSession : IAsyncDisposable
+		{
+			public abstract Task WarmupAsync(int iterations);
+			public abstract Task<WorkloadIteration> RunIterationAsync();
+			public abstract ValueTask DisposeAsync();
+		}
+
+		private sealed class StreamSession : WorkloadSession
+		{
+			private readonly SqlConnection _connection;
+			private readonly SqlCommand _command;
+
+			private StreamSession(SqlConnection connection, SqlCommand command)
+			{
+				_connection = connection;
+				_command = command;
 			}
 
-			WriteResult(new
+			public static async Task<StreamSession> CreateAsync(string connectionString)
 			{
-				elapsedMs = elapsed,
-				clientCpuMs = clientCpu,
-				bytes,
-				operations = options.Iterations
-			});
+				var connection = new SqlConnection(connectionString);
+				await connection.OpenAsync().ConfigureAwait(false);
+				return new StreamSession(connection, new SqlCommand(DownloadQuery, connection) {CommandTimeout = 0});
+			}
+
+			public override async Task WarmupAsync(int iterations)
+			{
+				for (var i = 0; i < iterations; i++)
+					await ReadPayloadAsync(_command).ConfigureAwait(false);
+			}
+
+			public override async Task<WorkloadIteration> RunIterationAsync() =>
+				new WorkloadIteration(bytes: await ReadPayloadAsync(_command).ConfigureAwait(false), operations: 1);
+
+			public override async ValueTask DisposeAsync()
+			{
+				_command.Dispose();
+				await _connection.DisposeAsync().ConfigureAwait(false);
+			}
+		}
+
+		private sealed class UploadSession : WorkloadSession
+		{
+			private readonly SqlConnection _connection;
+			private readonly SqlCommand _command;
+			private readonly long _bytesPerIteration;
+
+			private UploadSession(SqlConnection connection, SqlCommand command, long bytesPerIteration)
+			{
+				_connection = connection;
+				_command = command;
+				_bytesPerIteration = bytesPerIteration;
+			}
+
+			public static async Task<UploadSession> CreateAsync(string connectionString, byte[] payload)
+			{
+				var connection = new SqlConnection(connectionString);
+				await connection.OpenAsync().ConfigureAwait(false);
+				var command = new SqlCommand(UploadQuery, connection) {CommandTimeout = 0};
+				command.Parameters.Add("@payload", SqlDbType.VarBinary, -1).Value = payload;
+				return new UploadSession(connection, command, payload.Length);
+			}
+
+			public override async Task WarmupAsync(int iterations)
+			{
+				for (var i = 0; i < iterations; i++)
+					await _command.ExecuteScalarAsync().ConfigureAwait(false);
+			}
+
+			public override async Task<WorkloadIteration> RunIterationAsync()
+			{
+				await _command.ExecuteScalarAsync().ConfigureAwait(false);
+				return new WorkloadIteration(bytes: _bytesPerIteration, operations: 1);
+			}
+
+			public override async ValueTask DisposeAsync()
+			{
+				_command.Dispose();
+				await _connection.DisposeAsync().ConfigureAwait(false);
+			}
+		}
+
+		private sealed class PingSession : WorkloadSession
+		{
+			private readonly SqlConnection _connection;
+			private readonly SqlCommand _command;
+			private readonly int _pings;
+
+			private PingSession(SqlConnection connection, SqlCommand command, int pings)
+			{
+				_connection = connection;
+				_command = command;
+				_pings = pings;
+			}
+
+			public static async Task<PingSession> CreateAsync(string connectionString, int pings)
+			{
+				var connection = new SqlConnection(connectionString);
+				await connection.OpenAsync().ConfigureAwait(false);
+				return new PingSession(connection, new SqlCommand(PingQuery, connection) {CommandTimeout = 0}, pings);
+			}
+
+			public override async Task WarmupAsync(int iterations)
+			{
+				for (var i = 0; i < iterations; i++)
+					await _command.ExecuteScalarAsync().ConfigureAwait(false);
+			}
+
+			public override async Task<WorkloadIteration> RunIterationAsync()
+			{
+				var latencyMicros = new double[_pings];
+				for (var ping = 0; ping < _pings; ping++)
+				{
+					var roundTrip = Stopwatch.StartNew();
+					await _command.ExecuteScalarAsync().ConfigureAwait(false);
+					roundTrip.Stop();
+					latencyMicros[ping] = roundTrip.Elapsed.TotalMilliseconds * 1000.0;
+				}
+
+				return new WorkloadIteration(operations: _pings, latencyMicros: latencyMicros);
+			}
+
+			public override async ValueTask DisposeAsync()
+			{
+				_command.Dispose();
+				await _connection.DisposeAsync().ConfigureAwait(false);
+			}
+		}
+
+		private sealed class ConnectSession : WorkloadSession
+		{
+			private readonly string _connectionString;
+			private readonly int _connections;
+
+			public ConnectSession(string connectionString, int connections)
+			{
+				_connectionString = connectionString;
+				_connections = connections;
+			}
+
+			public override async Task WarmupAsync(int iterations)
+			{
+				// The extra connection makes sure the listener has accepted at least one connection
+				// before the measured window starts.
+				for (var i = 0; i <= iterations; i++)
+					await OpenAndPingAsync(_connectionString).ConfigureAwait(false);
+			}
+
+			public override async Task<WorkloadIteration> RunIterationAsync()
+			{
+				for (var connection = 0; connection < _connections; connection++)
+					await OpenAndPingAsync(_connectionString).ConfigureAwait(false);
+				return new WorkloadIteration(operations: _connections);
+			}
+
+			public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+		}
+
+		private readonly struct WorkloadIteration
+		{
+			public WorkloadIteration(long bytes = 0, long operations = 0, double[] latencyMicros = null)
+			{
+				Bytes = bytes;
+				Operations = operations;
+				LatencyMicros = latencyMicros ?? Array.Empty<double>();
+			}
+
+			public long Bytes { get; }
+			public long Operations { get; }
+			public double[] LatencyMicros { get; }
 		}
 
 		private static async Task<long> ReadPayloadAsync(SqlCommand command)
@@ -122,115 +348,6 @@ namespace TDSProxyBenchmarks
 			}
 
 			return bytes;
-		}
-
-		private static async Task RunUploadAsync(string connectionString, BenchmarkOptions options)
-		{
-			var payload = new byte[options.UploadBytes];
-			new Random(20261208).NextBytes(payload);
-
-			await using var connection = new SqlConnection(connectionString);
-			await connection.OpenAsync().ConfigureAwait(false);
-			using var command = new SqlCommand(UploadQuery, connection) {CommandTimeout = 0};
-			var parameter = command.Parameters.Add("@payload", SqlDbType.VarBinary, -1);
-			parameter.Value = payload;
-
-			for (var i = 0; i < options.Warmups; i++)
-				await command.ExecuteScalarAsync().ConfigureAwait(false);
-			Ready();
-
-			var elapsed = new double[options.Iterations];
-			var clientCpu = new double[options.Iterations];
-			for (var i = 0; i < options.Iterations; i++)
-			{
-				CollectGarbage();
-				var cpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
-				var stopwatch = Stopwatch.StartNew();
-				await command.ExecuteScalarAsync().ConfigureAwait(false);
-				stopwatch.Stop();
-				clientCpu[i] = (Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
-				elapsed[i] = stopwatch.Elapsed.TotalMilliseconds;
-			}
-
-			WriteResult(new
-			{
-				elapsedMs = elapsed,
-				clientCpuMs = clientCpu,
-				bytes = (long)payload.Length * options.Iterations,
-				operations = options.Iterations
-			});
-		}
-
-		private static async Task RunPingAsync(string connectionString, BenchmarkOptions options)
-		{
-			await using var connection = new SqlConnection(connectionString);
-			await connection.OpenAsync().ConfigureAwait(false);
-			using var command = new SqlCommand(PingQuery, connection) {CommandTimeout = 0};
-
-			for (var i = 0; i < options.Warmups; i++)
-				await command.ExecuteScalarAsync().ConfigureAwait(false);
-			Ready();
-
-			var elapsed = new double[options.Iterations];
-			var clientCpu = new double[options.Iterations];
-			var latencyMicros = new List<double>(options.Iterations * options.Pings);
-			for (var i = 0; i < options.Iterations; i++)
-			{
-				CollectGarbage();
-				var cpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
-				var iteration = Stopwatch.StartNew();
-				for (var ping = 0; ping < options.Pings; ping++)
-				{
-					var roundTrip = Stopwatch.StartNew();
-					await command.ExecuteScalarAsync().ConfigureAwait(false);
-					roundTrip.Stop();
-					latencyMicros.Add(roundTrip.Elapsed.TotalMilliseconds * 1000.0);
-				}
-
-				iteration.Stop();
-				clientCpu[i] = (Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
-				elapsed[i] = iteration.Elapsed.TotalMilliseconds;
-			}
-
-			WriteResult(new
-			{
-				elapsedMs = elapsed,
-				clientCpuMs = clientCpu,
-				bytes = 0L,
-				operations = (long)options.Iterations * options.Pings,
-				latencyMicros = latencyMicros.ToArray()
-			});
-		}
-
-		private static async Task RunConnectAsync(string connectionString, BenchmarkOptions options)
-		{
-			for (var i = 0; i < options.Warmups; i++)
-				await OpenAndPingAsync(connectionString).ConfigureAwait(false);
-			// Make sure the listener has accepted at least one connection before the measured window.
-			await OpenAndPingAsync(connectionString).ConfigureAwait(false);
-			Ready();
-
-			var elapsed = new double[options.Iterations];
-			var clientCpu = new double[options.Iterations];
-			for (var i = 0; i < options.Iterations; i++)
-			{
-				CollectGarbage();
-				var cpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
-				var stopwatch = Stopwatch.StartNew();
-				for (var connection = 0; connection < options.Connections; connection++)
-					await OpenAndPingAsync(connectionString).ConfigureAwait(false);
-				stopwatch.Stop();
-				clientCpu[i] = (Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
-				elapsed[i] = stopwatch.Elapsed.TotalMilliseconds;
-			}
-
-			WriteResult(new
-			{
-				elapsedMs = elapsed,
-				clientCpuMs = clientCpu,
-				bytes = 0L,
-				operations = (long)options.Iterations * options.Connections
-			});
 		}
 
 		private static async Task RunIdleAsync(string connectionString)

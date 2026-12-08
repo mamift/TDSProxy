@@ -31,7 +31,8 @@ namespace TDSProxyBenchmarks
 		}
 
 		public static async Task<BenchmarkChildProcess> StartAsync(BenchmarkScenario scenario, string workload,
-		                                                          BenchmarkOptions options, int sqlServerPort)
+		                                                          int concurrency, BenchmarkOptions options,
+		                                                          int sqlServerPort)
 		{
 			var startInfo = new ProcessStartInfo
 			{
@@ -43,7 +44,7 @@ namespace TDSProxyBenchmarks
 				CreateNoWindow = true
 			};
 			startInfo.ArgumentList.Add(typeof(BenchmarkChildProcess).Assembly.Location);
-			AddArguments(startInfo.ArgumentList, scenario, workload, options, sqlServerPort);
+			AddArguments(startInfo.ArgumentList, scenario, workload, concurrency, options, sqlServerPort);
 
 			var process = Process.Start(startInfo) ??
 			              throw new InvalidOperationException("Could not start the benchmark client process.");
@@ -127,7 +128,7 @@ namespace TDSProxyBenchmarks
 		}
 
 		private static void AddArguments(ICollection<string> arguments, BenchmarkScenario scenario, string workload,
-		                                 BenchmarkOptions options, int sqlServerPort)
+		                                 int concurrency, BenchmarkOptions options, int sqlServerPort)
 		{
 			void Add(string name, object value)
 			{
@@ -149,6 +150,7 @@ namespace TDSProxyBenchmarks
 			Add("--upload-bytes", options.UploadBytes);
 			Add("--pings", options.Pings);
 			Add("--connections", options.Connections);
+			Add("--concurrency", concurrency);
 			Add("--packet-size", options.PacketSize);
 			Add("--database", options.Database);
 			Add("--user", options.User);

@@ -12,6 +12,9 @@ namespace TDSProxyBenchmarks
 	/// </summary>
 	internal sealed class BenchmarkOptions
 	{
+		public const int WarmupConnections = 10;
+		public const int WarmupSequentialConnections = 60;
+		public const int WarmupConcurrentConnections = 80;
 		public const string Usage =
 			"TDSProxy TLS benchmark\n" +
 			"\n" +
@@ -19,12 +22,14 @@ namespace TDSProxyBenchmarks
 			"  dotnet run -c Release --project src/TDSProxyBenchmarks -- [options]\n" +
 			"    --iterations N      measured iterations per workload (default 5)\n" +
 			"    --warmups N         warmup iterations on the same connection (default 1)\n" +
-			"    --rounds N          fresh-connection rounds per workload; best is reported (default 3)\n" +
+			"    --rounds N          fresh-connection rounds per workload (default 3)\n" +
+			"    --round-summary S   best or median round to report for each workload/level (default best)\n" +
 			"    --payload-rows N    rows in the download table (default 32)\n" +
 			"    --payload-bytes N   bytes per download row (default 1048576)\n" +
 			"    --upload-bytes N    bytes per upload query (default 16777216)\n" +
-			"    --pings N           round trips per latency iteration (default 500)\n" +
-			"    --connections N     connections per connect iteration (default 20)\n" +
+			"    --pings N           round trips per latency iteration, per client (default 500)\n" +
+			"    --connections N     connections per connect iteration, per client (default 20)\n" +
+			"    --concurrency LIST  client connections per workload; comma-separated levels sweep each level (default 1)\n" +
 			"    --packet-size N     TDS packet size requested by the client; 0 = driver default (default 0)\n" +
 			"    --workloads LIST    stream,upload,ping,connect (default all)\n" +
 			"    --scenarios LIST    scenario ids (default all)\n" +
@@ -33,7 +38,7 @@ namespace TDSProxyBenchmarks
 			"    --quick             small dataset and fewer iterations for a smoke run\n" +
 			"\n" +
 			"Client usage (started by the host):\n" +
-			"  --client --port N --encrypt none|mandatory|strict --workload W ...\n";
+			"  --client --port N --encrypt none|mandatory|strict --workload W --concurrency N ...\n";
 
 		public bool ShowHelp { get; private set; }
 		public bool Client { get; private set; }
@@ -53,15 +58,34 @@ namespace TDSProxyBenchmarks
 		public int Warmups { get; private set; } = 1;
 		public int Iterations { get; private set; } = 5;
 		public int Rounds { get; private set; } = 3;
+		public string RoundSummary { get; private set; } = "best";
 		public int PayloadRows { get; private set; } = 32;
 		public int PayloadBytes { get; private set; } = 1024 * 1024;
 		public int UploadBytes { get; private set; } = 16 * 1024 * 1024;
 		public int Pings { get; private set; } = 500;
 		public int Connections { get; private set; } = 20;
+		public IReadOnlyList<int> ConcurrencyLevels { get; private set; } = new[] {1};
+		public int Concurrency => ConcurrencyLevels.Count == 0 ? 1 : ConcurrencyLevels[0];
 		public int PacketSize { get; private set; }
 		public IReadOnlyList<string> Scenarios { get; private set; }
 		public IReadOnlyList<string> Workloads { get; private set; }
 		public string OutputPath { get; private set; }
+
+		/// <summary>
+		/// A copy with a short connection-setup warmup. The host runs it sequentially first, then at the
+		/// highest concurrency level, so the proxy is JITted and its thread pool has seen concurrent
+		/// handshakes before measured traffic starts.
+		/// </summary>
+		public BenchmarkOptions CreateWarmupOptions(int concurrency, int totalConnections)
+		{
+			var warmup = (BenchmarkOptions)MemberwiseClone();
+			warmup.ConcurrencyLevels = new[] {Math.Max(1, concurrency)};
+			warmup.Connections = WarmupConnections;
+			warmup.Warmups = 0;
+			warmup.Iterations = Math.Max(1,
+				(int)Math.Ceiling(totalConnections / (double)(warmup.Concurrency * WarmupConnections)));
+			return warmup;
+		}
 
 		public static BenchmarkOptions Parse(string[] args)
 		{
@@ -144,6 +168,9 @@ namespace TDSProxyBenchmarks
 					case "--rounds":
 						options.Rounds = ParseInt(NextValue(args, ref index), arg: "--rounds");
 						break;
+					case "--round-summary":
+						options.RoundSummary = NextValue(args, ref index).ToLowerInvariant();
+						break;
 					case "--payload-rows":
 						options.PayloadRows = ParseInt(NextValue(args, ref index), arg: "--payload-rows");
 						break;
@@ -159,6 +186,9 @@ namespace TDSProxyBenchmarks
 					case "--connections":
 						options.Connections = ParseInt(NextValue(args, ref index), arg: "--connections");
 						break;
+					case "--concurrency":
+						options.ConcurrencyLevels = ParseConcurrency(NextValue(args, ref index));
+						break;
 					case "--packet-size":
 						options.PacketSize = ParseInt(NextValue(args, ref index), arg: "--packet-size");
 						break;
@@ -172,6 +202,9 @@ namespace TDSProxyBenchmarks
 
 			if (options.ShowHelp)
 				return options;
+
+			if (options.RoundSummary != "best" && options.RoundSummary != "median")
+				throw new ArgumentException("--round-summary must be 'best' or 'median'.");
 
 			if (options.Serve)
 			{
@@ -188,6 +221,8 @@ namespace TDSProxyBenchmarks
 					throw new ArgumentException("The client needs --port or --data-source.");
 				if (string.IsNullOrEmpty(options.User) || options.Password == null)
 					throw new ArgumentException("The client needs --user and --password.");
+				if (options.ConcurrencyLevels.Count != 1)
+					throw new ArgumentException("A client process needs exactly one --concurrency value; the host sweeps the list.");
 			}
 			else
 			{
@@ -211,6 +246,23 @@ namespace TDSProxyBenchmarks
 			int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) && result >= 0
 				? result
 				: throw new ArgumentException($"'{value}' is not a valid non-negative integer for {arg}.");
+
+		private static IReadOnlyList<int> ParseConcurrency(string value)
+		{
+			var levels = new List<int>();
+			foreach (var part in SplitList(value))
+			{
+				if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var level) || level <= 0)
+					throw new ArgumentException($"'{part}' is not a valid positive concurrency level.");
+				if (!levels.Contains(level))
+					levels.Add(level);
+			}
+
+			if (levels.Count == 0)
+				throw new ArgumentException("--concurrency needs at least one positive level.");
+			levels.Sort();
+			return levels;
+		}
 
 		private static ClientEncryptionMode ParseEncryption(string value)
 		{

@@ -217,7 +217,12 @@ CPU per MiB downloaded. The server leg is the expensive half; client-leg-only TL
 download throughput and about 1% of connection setup. Strict and 7.x TLS on both legs are within 3.2%
 of each other on every workload and within 0.1% on download CPU, so the number of TLS sessions matters
 more than the TDS version. `optional` stays the default; see the benchmark for the full tables and
-caveats.
+caveats. A concurrent-client follow-up with the same harness (`--concurrency 1,2,4,8`) found that the
+proxy scales 4.04-4.32x at eight OLTP clients, within 6% across all TLS modes, delivering 81-86% of a
+direct plaintext connection's query rate (92% of a direct strict connection for `strict-both`). Bulk
+download and upload at eight clients are capped by the two-vCPU Docker SQL Server container rather
+than by the proxy; see
+[project-docs/benchmarks/tds8-scalability-2026-12-08.md](../project-docs/benchmarks/tds8-scalability-2026-12-08.md).
 
 ## Practical compatibility
 

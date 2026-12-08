@@ -68,15 +68,35 @@ namespace TDSProxyBenchmarks
 				}
 				Console.WriteLine();
 
+				var warmupScenario = scenarios.First(scenario => scenario.UsesProxy);
+				Console.Write($"Warming up the proxy via {warmupScenario.Id} ... ");
+				await RunWarmupAsync(warmupScenario, 1,
+					options.CreateWarmupOptions(1, BenchmarkOptions.WarmupSequentialConnections), sqlServerPort).ConfigureAwait(false);
+				var warmupConcurrency = options.ConcurrencyLevels.Max();
+				if (warmupConcurrency > 1)
+					await RunWarmupAsync(warmupScenario, warmupConcurrency,
+						options.CreateWarmupOptions(warmupConcurrency, BenchmarkOptions.WarmupConcurrentConnections), sqlServerPort).ConfigureAwait(false);
+				Console.WriteLine("done");
+				Console.WriteLine();
+
 				var results = new List<BenchmarkResult>();
 				var rounds = Math.Max(1, options.Rounds);
+				var levels = options.ConcurrencyLevels;
 				foreach (var scenario in scenarios)
 				foreach (var workload in workloads)
 				{
-					var measured = new List<BenchmarkResult>(rounds);
+					var measured = levels.ToDictionary(level => level, _ => new List<BenchmarkResult>(rounds));
+					// Rotate the level order each round so a slow period (thermal throttling, background
+					// load) lands on every level instead of only the one that happened to run then.
 					for (var round = 0; round < rounds; round++)
-						measured.Add(await MeasureAsync(scenario, workload, options, sqlServerPort, proxy).ConfigureAwait(false));
-					results.Add(SelectBest(measured, workload));
+					for (var slot = 0; slot < levels.Count; slot++)
+					{
+						var concurrency = levels[(slot + round) % levels.Count];
+						measured[concurrency].Add(
+							await MeasureAsync(scenario, workload, concurrency, options, sqlServerPort, proxy).ConfigureAwait(false));
+					}
+					foreach (var concurrency in levels)
+						results.Add(SelectRound(measured[concurrency], workload, options.RoundSummary));
 				}
 
 				var report = BuildReport(options, scenarios, workloads, results, sqlServerVersion);
@@ -134,6 +154,7 @@ namespace TDSProxyBenchmarks
 			Console.WriteLine($"  Dataset:   {options.PayloadRows} x {options.PayloadBytes} byte rows, {options.UploadBytes} byte upload, {options.Pings} pings, {options.Connections} connections");
 			Console.WriteLine($"  Packet:    {(options.PacketSize > 0 ? $"{options.PacketSize} bytes" : "driver default")}");
 			Console.WriteLine($"  Iterations: {options.Rounds} round(s) x {options.Iterations} measured, {options.Warmups} warmup");
+			Console.WriteLine($"  Concurrency: {string.Join(", ", options.ConcurrencyLevels)} client(s)");
 			Console.WriteLine($"  Workloads: {string.Join(", ", workloads)}");
 			Console.WriteLine($"  Scenarios: {string.Join(", ", scenarios.Select(scenario => scenario.Id))}");
 			Console.WriteLine();
@@ -219,10 +240,10 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 		}
 
 		private static async Task<BenchmarkResult> MeasureAsync(BenchmarkScenario scenario, string workload,
-		                                                        BenchmarkOptions options, int sqlServerPort,
-		                                                        BenchmarkProxyProcess proxy)
+		                                                        int concurrency, BenchmarkOptions options,
+		                                                        int sqlServerPort, BenchmarkProxyProcess proxy)
 		{
-			Console.Write($"[{scenario.Id,-16}] {workload,-8} warmup... ");
+			Console.Write($"[{scenario.Id,-16}] {workload,-8} x{concurrency} warmup... ");
 			if (scenario.UsesProxy)
 				await proxy.StartCaptureAsync().ConfigureAwait(false);
 
@@ -232,7 +253,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			IReadOnlyList<string> messages = Array.Empty<string>();
 			try
 			{
-				child = await BenchmarkChildProcess.StartAsync(scenario, workload, options, sqlServerPort).ConfigureAwait(false);
+				child = await BenchmarkChildProcess.StartAsync(scenario, workload, concurrency, options, sqlServerPort).ConfigureAwait(false);
 				if (scenario.UsesProxy)
 				{
 					messages = await proxy.GetLogsAsync().ConfigureAwait(false);
@@ -274,7 +295,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 				var proxyCpuMs = scenario.UsesProxy
 					? (proxy.TotalProcessorTime - cpuBefore).TotalMilliseconds
 					: double.NaN;
-				var result = ParseResult(scenario, workload, json, proxyCpuMs, clientLeg, serverLeg);
+				var result = ParseResult(scenario, workload, concurrency, json, proxyCpuMs, clientLeg, serverLeg);
 				Console.WriteLine($"done ({DescribeSummary(result)})");
 				return result;
 			}
@@ -282,6 +303,32 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			{
 				await child.DisposeAsync().ConfigureAwait(false);
 			}
+		}
+
+		private static async Task RunWarmupAsync(BenchmarkScenario scenario, int concurrency, BenchmarkOptions options,
+		                                         int sqlServerPort)
+		{
+			await using var child = await BenchmarkChildProcess.StartAsync(scenario, "connect", concurrency, options, sqlServerPort)
+				.ConfigureAwait(false);
+			await child.RunAsync().ConfigureAwait(false);
+		}
+
+		private static BenchmarkResult SelectRound(IReadOnlyList<BenchmarkResult> results, string workload,
+		                                           string summary)
+		{
+			if (results.Count == 1 || summary == "best")
+				return SelectBest(results, workload);
+
+			// Median (upper median for an even round count) by the same workload-specific metric as
+			// SelectBest, so a single outlier cannot flatter or spoil a concurrency level.
+			var ordered = workload == "stream" || workload == "upload"
+				? results.OrderByDescending(result => result.MedianThroughputMegabytesPerSecond)
+					.ThenBy(result => double.IsNaN(result.ProxyCpuMs) ? 0 : result.ProxyCpuMs)
+					.ToArray()
+				: results.OrderBy(result => result.MedianMillisecondsPerOperation)
+					.ThenBy(result => double.IsNaN(result.ProxyCpuMs) ? 0 : result.ProxyCpuMs)
+					.ToArray();
+			return ordered[ordered.Length / 2];
 		}
 
 		private static BenchmarkResult SelectBest(IReadOnlyList<BenchmarkResult> results, string workload) =>
@@ -316,8 +363,8 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			return "plaintext";
 		}
 
-		private static BenchmarkResult ParseResult(BenchmarkScenario scenario, string workload, string json,
-		                                           double proxyCpuMs, string clientLeg, string serverLeg)
+		private static BenchmarkResult ParseResult(BenchmarkScenario scenario, string workload, int concurrency,
+		                                           string json, double proxyCpuMs, string clientLeg, string serverLeg)
 		{
 			using var document = JsonDocument.Parse(json);
 			var root = document.RootElement;
@@ -325,11 +372,12 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			var clientCpu = ReadDoubleArray(root.GetProperty("clientCpuMs"));
 			var bytes = root.GetProperty("bytes").GetInt64();
 			var operations = root.GetProperty("operations").GetInt64();
+			var wallMs = root.TryGetProperty("wallMs", out var wallElement) ? wallElement.GetDouble() : elapsed.Sum();
 			var latency = root.TryGetProperty("latencyMicros", out var latencyElement)
 				? ReadDoubleArray(latencyElement)
 				: Array.Empty<double>();
-			return new BenchmarkResult(scenario, workload, clientLeg, serverLeg, proxyCpuMs, elapsed, clientCpu,
-				bytes, operations, latency);
+			return new BenchmarkResult(scenario, workload, concurrency, clientLeg, serverLeg, proxyCpuMs, wallMs,
+				elapsed, clientCpu, bytes, operations, latency);
 		}
 
 		private static double[] ReadDoubleArray(JsonElement element) =>
@@ -338,10 +386,18 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 		private static string DescribeSummary(BenchmarkResult result) =>
 			result.Workload switch
 			{
-				"stream" => $"{Format(result.MedianThroughputMegabytesPerSecond, "0.0")} MiB/s, proxy {Format(result.ProxyCpuMsPerMegabyte, "0.00")} ms/MiB",
-				"upload" => $"{Format(result.MedianThroughputMegabytesPerSecond, "0.0")} MiB/s, proxy {Format(result.ProxyCpuMsPerMegabyte, "0.00")} ms/MiB",
-				"ping" => $"{Format(result.MedianMicrosecondsPerOperation, "0.0")} us/query, proxy {Format(result.ProxyCpuMicrosecondsPerOperation, "0.0")} us/query",
-				"connect" => $"{Format(result.MedianMillisecondsPerOperation, "0.0")} ms/connect, proxy {Format(result.ProxyCpuMillisecondsPerOperation, "0.0")} ms/connect",
+				"stream" => result.Concurrency > 1
+					? $"{Format(result.AggregateMegabytesPerSecond, "0.0")} MiB/s aggregate ({Format(result.PerClientMegabytesPerSecond, "0.0")} MiB/s/client), proxy {Format(result.ProxyCpuMsPerMegabyte, "0.00")} ms/MiB"
+					: $"{Format(result.MedianThroughputMegabytesPerSecond, "0.0")} MiB/s, proxy {Format(result.ProxyCpuMsPerMegabyte, "0.00")} ms/MiB",
+				"upload" => result.Concurrency > 1
+					? $"{Format(result.AggregateMegabytesPerSecond, "0.0")} MiB/s aggregate ({Format(result.PerClientMegabytesPerSecond, "0.0")} MiB/s/client), proxy {Format(result.ProxyCpuMsPerMegabyte, "0.00")} ms/MiB"
+					: $"{Format(result.MedianThroughputMegabytesPerSecond, "0.0")} MiB/s, proxy {Format(result.ProxyCpuMsPerMegabyte, "0.00")} ms/MiB",
+				"ping" => result.Concurrency > 1
+					? $"{Format(result.AggregateOperationsPerSecond, "0")} queries/s aggregate, p50 {Format(result.MedianLatencyMicroseconds, "0.0")} us, proxy {Format(result.ProxyCpuMicrosecondsPerOperation, "0.0")} us/query"
+					: $"{Format(result.MedianMicrosecondsPerOperation, "0.0")} us/query, proxy {Format(result.ProxyCpuMicrosecondsPerOperation, "0.0")} us/query",
+				"connect" => result.Concurrency > 1
+					? $"{Format(result.AggregateOperationsPerSecond, "0.0")} connections/s aggregate, proxy {Format(result.ProxyCpuMillisecondsPerOperation, "0.0")} ms/connect"
+					: $"{Format(result.MedianMillisecondsPerOperation, "0.0")} ms/connect, proxy {Format(result.ProxyCpuMillisecondsPerOperation, "0.0")} ms/connect",
 				"idle" => $"host CPU {Format(result.ProxyCpuMs, "0.0")} ms over {Format(result.MedianElapsedMs, "0.0")} ms",
 				_ => string.Empty
 			};
@@ -366,9 +422,13 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			report.AppendLine(options.PacketSize > 0
 				? $"- TDS packet size: {options.PacketSize} bytes, requested on every connection so packet framing is comparable across scenarios."
 				: "- TDS packet size: the driver default, so packet framing follows the client rather than a fixed value.");
-			report.AppendLine($"- Method: {options.Rounds} round(s) per workload; each round uses a fresh connection, runs {options.Warmups} warmup iteration(s) before the measured window and reports the median of {options.Iterations} measured iterations. The best round by throughput or latency is shown. Proxy CPU is the proxy process's CPU time during the measured window, with logging off; client CPU is the client process's own CPU time.");
+			report.AppendLine($"- Method: {options.Rounds} round(s) per workload and concurrency level; each round opens fresh connection(s), runs {options.Warmups} warmup iteration(s) before the measured window and reports the median of {options.Iterations} measured iterations. The {options.RoundSummary} round by throughput or latency is shown. Proxy CPU is the proxy process's CPU time during the measured window, with logging off; client CPU is the client process's own CPU time. A discarded connect warmup ({BenchmarkOptions.WarmupSequentialConnections} sequential then {BenchmarkOptions.WarmupConcurrentConnections} at the highest concurrency level) through the first proxy scenario warms the proxy before measurement. Concurrency levels are rotated across rounds so a slow period affects them equally.");
+			report.AppendLine($"- Concurrency: {string.Join(", ", options.ConcurrencyLevels)} client connection(s); each client process opens its own connections and the measured iterations start together across all of them.");
 			report.AppendLine($"- Scenarios: {string.Join(", ", scenarios.Select(scenario => $"`{scenario.Id}`"))}.");
 			report.AppendLine($"- Workloads: {string.Join(", ", workloads)}.");
+			report.AppendLine();
+			if (options.ConcurrencyLevels.Any(level => level > 1))
+				report.AppendLine("The tables below use the one-client results so they remain comparable with earlier runs; the concurrency sweep is reported in the last section.");
 			report.AppendLine();
 
 			AppendDownloadTable(report, results);
@@ -377,6 +437,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			AppendConnectTable(report, results);
 			AppendCpuTable(report, scenarios, results);
 			AppendComparisons(report, results);
+			AppendScalability(report, results);
 			return report.ToString();
 		}
 
@@ -386,7 +447,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			report.AppendLine();
 			report.AppendLine("| Scenario | Client leg | Server leg | MiB/s | Proxy CPU (ms/MiB) | Client CPU (ms/MiB) |");
 			report.AppendLine("|---|---|---|---:|---:|---:|");
-			foreach (var result in results.Where(result => result.Workload == "stream"))
+			foreach (var result in results.Where(result => result.Workload == "stream" && result.Concurrency == 1))
 				report.AppendLine(ThroughputRow(result));
 			report.AppendLine();
 		}
@@ -397,7 +458,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			report.AppendLine();
 			report.AppendLine("| Scenario | Client leg | Server leg | MiB/s | Proxy CPU (ms/MiB) | Client CPU (ms/MiB) |");
 			report.AppendLine("|---|---|---|---:|---:|---:|");
-			foreach (var result in results.Where(result => result.Workload == "upload"))
+			foreach (var result in results.Where(result => result.Workload == "upload" && result.Concurrency == 1))
 				report.AppendLine(ThroughputRow(result));
 			report.AppendLine();
 		}
@@ -414,7 +475,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			report.AppendLine();
 			report.AppendLine("| Scenario | Client leg | Server leg | Median (us) | p95 (us) | Proxy CPU (us/query) | Client CPU (us/query) |");
 			report.AppendLine("|---|---|---|---:|---:|---:|---:|");
-			foreach (var result in results.Where(result => result.Workload == "ping"))
+			foreach (var result in results.Where(result => result.Workload == "ping" && result.Concurrency == 1))
 				report.AppendLine(
 					$"| {result.Scenario.Id} | {result.ClientLeg} | {result.ServerLeg} | " +
 					$"{Format(result.MedianMicrosecondsPerOperation, "0.0")} | " +
@@ -430,7 +491,7 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			report.AppendLine();
 			report.AppendLine("| Scenario | Client leg | Server leg | Median (ms/connect) | Proxy CPU (ms/connect) | Client CPU (ms/connect) |");
 			report.AppendLine("|---|---|---|---:|---:|---:|");
-			foreach (var result in results.Where(result => result.Workload == "connect"))
+			foreach (var result in results.Where(result => result.Workload == "connect" && result.Concurrency == 1))
 				report.AppendLine(
 					$"| {result.Scenario.Id} | {result.ClientLeg} | {result.ServerLeg} | " +
 					$"{Format(result.MedianMillisecondsPerOperation, "0.0")} | " +
@@ -448,13 +509,126 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 			report.AppendLine("|---|---:|---:|---:|---:|");
 			foreach (var scenario in scenarios)
 			{
-				var byWorkload = results.Where(result => result.Scenario.Id == scenario.Id).ToDictionary(result => result.Workload);
+				var byWorkload = results.Where(result => result.Scenario.Id == scenario.Id && result.Concurrency == 1).ToDictionary(result => result.Workload);
 				report.AppendLine(
 					$"| {scenario.Id} | " +
 					$"{Format(byWorkload.TryGetValue("stream", out var stream) && scenario.UsesProxy ? stream.ProxyCpuMsPerMegabyte : double.NaN, "0.00")} | " +
 					$"{Format(byWorkload.TryGetValue("upload", out var upload) && scenario.UsesProxy ? upload.ProxyCpuMsPerMegabyte : double.NaN, "0.00")} | " +
 					$"{Format(byWorkload.TryGetValue("ping", out var ping) && scenario.UsesProxy ? ping.ProxyCpuMicrosecondsPerOperation : double.NaN, "0.0")} | " +
 					$"{Format(byWorkload.TryGetValue("connect", out var connect) && scenario.UsesProxy ? connect.ProxyCpuMillisecondsPerOperation : double.NaN, "0.0")} |");
+			}
+			report.AppendLine();
+		}
+
+		private static void AppendScalability(StringBuilder report, IReadOnlyList<BenchmarkResult> results)
+		{
+			if (!results.Any(result => result.Concurrency > 1))
+				return;
+
+			report.AppendLine("### Concurrent-client scalability");
+			report.AppendLine();
+			report.AppendLine("Each row lets the listed number of clients run the workload at the same time. Aggregate throughput is the median of the measured iteration windows, so the one-client rows are comparable with the tables above. Scaling is relative to the same scenario's one-client result and efficiency is scaling divided by the client count. Proxy CPU is shown per unit of work and as consumed cores, where 1.0 means one full core was busy on average over the whole measured window.");
+			report.AppendLine();
+
+			AppendDownloadScalabilityTable(report, results, "stream", "Download");
+			AppendDownloadScalabilityTable(report, results, "upload", "Upload");
+			AppendPingScalabilityTable(report, results);
+			AppendConnectScalabilityTable(report, results);
+		}
+
+		private static void AppendDownloadScalabilityTable(StringBuilder report, IReadOnlyList<BenchmarkResult> results,
+		                                                   string workload, string title)
+		{
+			var data = results.Where(result => result.Workload == workload).ToArray();
+			if (!data.Any(result => result.Concurrency > 1))
+				return;
+
+			report.AppendLine($"#### {title} scalability");
+			report.AppendLine();
+			report.AppendLine("| Scenario | Clients | Aggregate MiB/s | Per client (MiB/s) | Scaling | Efficiency | Proxy CPU (ms/MiB) | Proxy CPU (cores) | Client CPU (cores) |");
+			report.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+			foreach (var scenario in data.Select(result => result.Scenario).Distinct())
+			{
+				var baseline = data.FirstOrDefault(result => result.Scenario.Id == scenario.Id && result.Concurrency == 1);
+				foreach (var result in data.Where(result => result.Scenario.Id == scenario.Id).OrderBy(result => result.Concurrency))
+				{
+					var scaling = baseline == null
+						? double.NaN
+						: result.AggregateMegabytesPerSecond / baseline.AggregateMegabytesPerSecond;
+					report.AppendLine(
+						$"| {scenario.Id} | {result.Concurrency} | " +
+						$"{Format(result.AggregateMegabytesPerSecond, "0.0")} | " +
+						$"{Format(result.PerClientMegabytesPerSecond, "0.0")} | " +
+						$"{FormatRatio(scaling)} | " +
+						$"{FormatEfficiency(scaling, result.Concurrency)} | " +
+						$"{Format(scenario.UsesProxy ? result.ProxyCpuMsPerMegabyte : double.NaN, "0.00")} | " +
+						$"{Format(scenario.UsesProxy ? result.ProxyCpuCores : double.NaN, "0.00")} | " +
+						$"{Format(result.ClientCpuCores, "0.00")} |");
+				}
+			}
+			report.AppendLine();
+		}
+
+		private static void AppendPingScalabilityTable(StringBuilder report, IReadOnlyList<BenchmarkResult> results)
+		{
+			var data = results.Where(result => result.Workload == "ping").ToArray();
+			if (!data.Any(result => result.Concurrency > 1))
+				return;
+
+			report.AppendLine("#### Ping scalability");
+			report.AppendLine();
+			report.AppendLine("| Scenario | Clients | Queries/s | Scaling | Efficiency | p50 (us) | p95 (us) | Proxy CPU (us/query) | Proxy CPU (cores) | Client CPU (cores) |");
+			report.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+			foreach (var scenario in data.Select(result => result.Scenario).Distinct())
+			{
+				var baseline = data.FirstOrDefault(result => result.Scenario.Id == scenario.Id && result.Concurrency == 1);
+				foreach (var result in data.Where(result => result.Scenario.Id == scenario.Id).OrderBy(result => result.Concurrency))
+				{
+					var scaling = baseline == null
+						? double.NaN
+						: result.AggregateOperationsPerSecond / baseline.AggregateOperationsPerSecond;
+					report.AppendLine(
+						$"| {scenario.Id} | {result.Concurrency} | " +
+						$"{Format(result.AggregateOperationsPerSecond, "0")} | " +
+						$"{FormatRatio(scaling)} | " +
+						$"{FormatEfficiency(scaling, result.Concurrency)} | " +
+						$"{Format(result.MedianLatencyMicroseconds, "0.0")} | " +
+						$"{Format(result.P95LatencyMicroseconds, "0.0")} | " +
+						$"{Format(scenario.UsesProxy ? result.ProxyCpuMicrosecondsPerOperation : double.NaN, "0.0")} | " +
+						$"{Format(scenario.UsesProxy ? result.ProxyCpuCores : double.NaN, "0.00")} | " +
+						$"{Format(result.ClientCpuCores, "0.00")} |");
+				}
+			}
+			report.AppendLine();
+		}
+
+		private static void AppendConnectScalabilityTable(StringBuilder report, IReadOnlyList<BenchmarkResult> results)
+		{
+			var data = results.Where(result => result.Workload == "connect").ToArray();
+			if (!data.Any(result => result.Concurrency > 1))
+				return;
+
+			report.AppendLine("#### Connection setup scalability");
+			report.AppendLine();
+			report.AppendLine("| Scenario | Clients | Connections/s | Scaling | Efficiency | Proxy CPU (ms/connect) | Proxy CPU (cores) | Client CPU (cores) |");
+			report.AppendLine("|---|---:|---:|---:|---:|---:|---:|---:|");
+			foreach (var scenario in data.Select(result => result.Scenario).Distinct())
+			{
+				var baseline = data.FirstOrDefault(result => result.Scenario.Id == scenario.Id && result.Concurrency == 1);
+				foreach (var result in data.Where(result => result.Scenario.Id == scenario.Id).OrderBy(result => result.Concurrency))
+				{
+					var scaling = baseline == null
+						? double.NaN
+						: result.AggregateOperationsPerSecond / baseline.AggregateOperationsPerSecond;
+					report.AppendLine(
+						$"| {scenario.Id} | {result.Concurrency} | " +
+						$"{Format(result.AggregateOperationsPerSecond, "0.0")} | " +
+						$"{FormatRatio(scaling)} | " +
+						$"{FormatEfficiency(scaling, result.Concurrency)} | " +
+						$"{Format(scenario.UsesProxy ? result.ProxyCpuMillisecondsPerOperation : double.NaN, "0.0")} | " +
+						$"{Format(scenario.UsesProxy ? result.ProxyCpuCores : double.NaN, "0.00")} | " +
+						$"{Format(result.ClientCpuCores, "0.00")} |");
+				}
 			}
 			report.AppendLine();
 		}
@@ -478,8 +652,8 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 		private static void AppendComparison(StringBuilder report, IReadOnlyList<BenchmarkResult> results,
 		                                     string baselineId, string candidateId)
 		{
-			var baseline = results.Where(result => result.Scenario.Id == baselineId).ToDictionary(result => result.Workload);
-			var candidate = results.Where(result => result.Scenario.Id == candidateId).ToDictionary(result => result.Workload);
+			var baseline = results.Where(result => result.Scenario.Id == baselineId && result.Concurrency == 1).ToDictionary(result => result.Workload);
+			var candidate = results.Where(result => result.Scenario.Id == candidateId && result.Concurrency == 1).ToDictionary(result => result.Workload);
 			if (baseline.Count == 0 || candidate.Count == 0)
 				return;
 
@@ -511,6 +685,14 @@ GRANT SELECT ON {PayloadTable} TO [{LoginName}];
 
 		private static string Format(double value, string format) =>
 			double.IsNaN(value) ? "-" : value.ToString(format, CultureInfo.InvariantCulture);
+
+		private static string FormatRatio(double value) =>
+			double.IsNaN(value) ? "-" : value.ToString("0.00", CultureInfo.InvariantCulture) + "x";
+
+		private static string FormatEfficiency(double scaling, int clients) =>
+			double.IsNaN(scaling) || clients <= 0
+				? "-"
+				: (scaling / clients * 100.0).ToString("0", CultureInfo.InvariantCulture) + "%";
 
 		private static string FormatBytes(long bytes) =>
 			bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024.0):0.#} MiB" : $"{bytes / 1024.0:0.#} KiB";
