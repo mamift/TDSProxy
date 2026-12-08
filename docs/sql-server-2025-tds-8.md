@@ -338,8 +338,9 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
 * Containerised integration tests: `src/TDSProxyTests/SqlServer2025IntegrationTests.cs` uses
   `Testcontainers.MsSql` to start SQL Server 2025 CU11 on the host Docker daemon, bakes a generated
   certificate and an `mssql.conf` into `/var/opt/mssql`, creates a non-`sa` SQL login, and drives a real
-  `TDSListener` with `Microsoft.Data.SqlClient`. It covers strict client + strict server leg, strict
-  client + plaintext server leg, and TDS 7.x `Encrypt=Mandatory` client + `serverEncryption=mandatory`.
+  `TDSListener` with `Microsoft.Data.SqlClient`. It covers strict client + strict server leg (including
+  MARS), strict client + plaintext server leg, and TDS 7.x `Encrypt=Mandatory` client +
+  `serverEncryption=mandatory`.
   The container and certificate are disposed by MSTest `ClassCleanup`; Testcontainers also registers a
   resource reaper for abandoned containers. Docker is therefore a prerequisite for `dotnet test`.
 * The TDS 7.x regression pass uses the same harness: `SqlServer2022RegressionTests` starts
@@ -364,10 +365,10 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
 Progress (2026-12-08): Phase 5 is complete. `requireClientTds8` rejects 7.x clients and strict clients
 that do not negotiate ALPN; `TDSConnectionIntegrationTests` drives a real listener with hand-written
 strict and 7.x clients and fake strict/mandatory servers; `SqlServer2022RegressionTests` adds the TDS 7.x
-regression pass. `dotnet test src/TDSProxy.sln` now runs 65 tests: 41 protocol tests, 24 proxy/integration
-tests and two Testcontainers SQL Server instances (2022 and 2025). Still untested: MARS through a TDS
-8.0 strict leg, and a server configured with `Force Encryption = Yes` rather than a client-requested TLS
-upgrade.
+regression pass; `SqlServer2025IntegrationTests` covers MARS over the strict server leg with a strict
+client. `dotnet test src/TDSProxy.sln` now runs 66 tests: 41 protocol tests, 25 proxy/integration tests
+and two Testcontainers SQL Server instances (2022 and 2025). Still untested: a server configured with
+`Force Encryption = Yes` rather than a client-requested TLS upgrade.
 
 ### Risks and open questions
 
@@ -390,9 +391,10 @@ upgrade.
   one, and the client-leg server disables TLS resumption so it emits no post-handshake session ticket
   while still wrapping. Without that, a ticket wrapped in a TDS packet reaches the client's TLS engine
   and it aborts with `wrong version number`.
-* **MARS inside strict** should be unaffected (SMP framing is orthogonal to TLS), but it is only covered
-  through the 7.x mandatory server leg (`SqlServer2022RegressionTests.TestMarsThroughMandatoryServerLeg`).
-  MARS over a TDS 8.0 strict server leg or from a strict client is still untested.
+* **MARS inside strict** is unaffected (SMP framing is orthogonal to TLS), and is covered by
+  `SqlServer2022RegressionTests.TestMarsThroughMandatoryServerLeg` and
+  `SqlServer2025IntegrationTests.TestMarsThroughStrictServerLeg`, the latter using a strict client and a
+  strict server leg.
 
 ### Non-goals
 

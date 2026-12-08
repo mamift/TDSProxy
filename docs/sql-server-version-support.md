@@ -213,7 +213,8 @@ server leg and by the first byte on the wire for the client leg:
   `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`. Every
   `dotnet test` run now starts SQL Server 2025 (`SqlServer2025IntegrationTests`) and SQL Server 2022
   (`SqlServer2022RegressionTests`) with Testcontainers, covering `serverEncryption="strict"`,
-  `"mandatory"` and `"optional"`, plus the TDS 7.x plaintext and mandatory paths and MARS against 2022.
+  `"mandatory"` and `"optional"`, plus the TDS 7.x plaintext and mandatory paths and MARS through both
+  the 2022 mandatory and 2025 strict server legs.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated

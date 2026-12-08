@@ -42,6 +42,13 @@ namespace TDSProxyTests
 		}
 
 		[TestMethod]
+		public async Task TestMarsThroughStrictServerLeg()
+		{
+			await _harness.AssertLoginAsync(ServerEncryptionMode.Strict, SqlConnectionEncryptOption.Strict,
+				multipleActiveResultSets: true);
+		}
+
+		[TestMethod]
 		public async Task TestTds7ClientThroughMandatoryServerLeg()
 		{
 			await _harness.AssertLoginAsync(ServerEncryptionMode.Mandatory, SqlConnectionEncryptOption.Mandatory);
