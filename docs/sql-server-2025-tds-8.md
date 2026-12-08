@@ -27,7 +27,7 @@ version behaviour of the proxy as it exists today.
 
 ## Implementation status
 
-Progress is tracked in [project-docs/tds8-implementation.md](../project-docs/tds8-implementation.md).
+Progress is tracked in [project-docs/done/tds8-implementation.md](../project-docs/done/tds8-implementation.md).
 
 - [x] Phase 0 — verify the wire facts against a live strict instance (dockerised SQL Server 2025
       CU11, `network.forcestrict=1`, ODBC Driver 18.7 `sqlcmd -N s`; see [Phase 0 results](#phase-0-results-live-sql-server-2025))
@@ -35,11 +35,13 @@ Progress is tracked in [project-docs/tds8-implementation.md](../project-docs/tds
 - [x] Phase 2 — accept strict clients (client leg)
 - [x] Phase 3 — talk strict to the server (server leg)
 - [x] Phase 4 — normalize TDS version handling
-- [ ] Phase 5 — config, integration tests, live smoke test, docs. The server-leg settings, the live
-      proxy run against a strict SQL Server 2025, the Testcontainers SQL Server suite and the unit tests
-      are done; `requireClientTds8` and fake strict client/server integration tests remain.
+- [x] Phase 5 — config, integration tests, live smoke test, docs.
   - [x] Testcontainers SQL Server 2025 integration suite (strict/strict, strict/plaintext and 7.x
         mandatory/mandatory through a real listener).
+  - [x] `requireClientTds8` listener setting (rejects 7.x clients and strict clients without ALPN).
+  - [x] Fake strict client/server integration tests and a `TDSConnection`-level suite that needs no
+        SQL Server or Docker.
+  - [x] TDS 7.x regression pass against a Testcontainers SQL Server 2022 instance.
 
 ## Findings
 
@@ -273,7 +275,7 @@ plaintext TDS 7.x — sufficient for a client-side rollout.
   expected, not an error.
 
 Implemented on 2026-12-08; the details and live evidence are in
-[project-docs/tds8-implementation.md](../project-docs/tds8-implementation.md):
+[project-docs/done/tds8-implementation.md](../project-docs/done/tds8-implementation.md):
 
 * `ListenerElement` / `Configuration.xsd`: `serverEncryption` (default `optional`), `serverTrustCertificate`
   and `serverHostNameInCertificate`. The raw setting is stored as a string because
@@ -340,19 +342,32 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   client + plaintext server leg, and TDS 7.x `Encrypt=Mandatory` client + `serverEncryption=mandatory`.
   The container and certificate are disposed by MSTest `ClassCleanup`; Testcontainers also registers a
   resource reaper for abandoned containers. Docker is therefore a prerequisite for `dotnet test`.
+* The TDS 7.x regression pass uses the same harness: `SqlServer2022RegressionTests` starts
+  `mcr.microsoft.com/mssql/server:2022-latest` and covers `Encrypt=Optional` and `Encrypt=Mandatory`
+  clients against a plaintext server leg, `Encrypt=Mandatory` against `serverEncryption=mandatory`,
+  `Encrypt=Strict` against a plaintext server leg, and MARS through the mandatory leg.
+* `TDSConnectionIntegrationTests` is the Docker-free complement: a hand-written TDS 7.x client and a
+  hand-written strict client drive a real `TDSListener`, and fake servers cover a strict TLS-first
+  server and a 7.x server that upgrades to tunnelled TLS.
 * Live smoke test through the actual proxy against SQL Server 2025 with `Force Strict Encryption = Yes`
   using `sqlcmd -N s`, plus a regression pass against a 7.x instance (`-N o`). Phase 0 already completed
   the strict login against SQL Server 2025, both directly and through a throwaway TLS-terminating proxy,
   so what remains is exercising `TDSConnection` end to end.
   * _(Done for the strict server leg on 2026-12-08: `sqlcmd -N s`, `-N m` and `-N o` all logged in
-    through the proxy. A 7.x-instance regression pass is still outstanding.)_
+    through the proxy.)_
+  * _(Done on 2026-12-08: `SqlServer2022RegressionTests` runs the TDS 7.x regression pass against a
+    Testcontainers SQL Server 2022 instance on every `dotnet test`, covering plaintext, mandatory and
+    MARS connections through the proxy.)_
 * Update [sql-server-version-support.md](sql-server-version-support.md) to move 2025 from "expected" to
   "supported" and document the new settings.
 
-Progress (2026-12-08): the server-leg settings, the `TDSProxyTests` project (adapter, TLS round-trip,
-configuration round-trip), the live smoke test and the Testcontainers SQL Server 2025 suite are done, and
-both documents are updated. Still open: `requireClientTds8`, fake strict client/server integration tests,
-and a `TDSConnection`-level integration suite that does not depend on SQL Server.
+Progress (2026-12-08): Phase 5 is complete. `requireClientTds8` rejects 7.x clients and strict clients
+that do not negotiate ALPN; `TDSConnectionIntegrationTests` drives a real listener with hand-written
+strict and 7.x clients and fake strict/mandatory servers; `SqlServer2022RegressionTests` adds the TDS 7.x
+regression pass. `dotnet test src/TDSProxy.sln` now runs 65 tests: 41 protocol tests, 24 proxy/integration
+tests and two Testcontainers SQL Server instances (2022 and 2025). Still untested: MARS through a TDS
+8.0 strict leg, and a server configured with `Force Encryption = Yes` rather than a client-requested TLS
+upgrade.
 
 ### Risks and open questions
 
@@ -375,8 +390,9 @@ and a `TDSConnection`-level integration suite that does not depend on SQL Server
   one, and the client-leg server disables TLS resumption so it emits no post-handshake session ticket
   while still wrapping. Without that, a ticket wrapped in a TDS packet reaches the client's TLS engine
   and it aborts with `wrong version number`.
-* **MARS inside strict** should be unaffected (SMP framing is orthogonal to TLS), but it has no test
-  coverage today and none for strict mode either.
+* **MARS inside strict** should be unaffected (SMP framing is orthogonal to TLS), but it is only covered
+  through the 7.x mandatory server leg (`SqlServer2022RegressionTests.TestMarsThroughMandatoryServerLeg`).
+  MARS over a TDS 8.0 strict server leg or from a strict client is still untested.
 
 ### Non-goals
 

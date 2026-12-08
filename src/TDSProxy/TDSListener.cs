@@ -40,6 +40,7 @@ namespace TDSProxy
 			ServerEncryption = configuration.ServerEncryption;
 			ServerTrustCertificate = configuration.ServerTrustCertificate;
 			ServerHostNameInCertificate = configuration.ServerHostNameInCertificate;
+			RequireClientTds8 = configuration.RequireClientTds8;
 
 			IPAddress[] insideAddresses;
 			try
@@ -155,6 +156,9 @@ namespace TDSProxy
 
 		/// <summary>How the server leg is protected (see <see cref="Configuration.ServerEncryptionMode"/>).</summary>
 		internal Configuration.ServerEncryptionMode ServerEncryption { get; }
+
+		/// <summary>When true, the client leg only accepts TDS 8.0 strict clients.</summary>
+		internal bool RequireClientTds8 { get; }
 
 		/// <summary>When true, any server certificate is accepted; intended for self-signed servers only.</summary>
 		internal bool ServerTrustCertificate { get; }

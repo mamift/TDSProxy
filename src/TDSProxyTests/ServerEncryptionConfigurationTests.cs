@@ -22,7 +22,7 @@ namespace TDSProxyTests
 	</configSections>
 	<tdsProxy xmlns=""http://schemas.techsoftinc.com/TDSProxy/1.0"">
 		<listeners>
-			<add name=""strict"" listenOnPort=""1433"" forwardToHost=""db3"" forwardToPort=""1433"" sslCertStoreName=""Root"" sslCertStoreLocation=""CurrentUser"" sslCertSubjectThumbprint=""00"" serverEncryption=""strict"" serverTrustCertificate=""true"" serverHostNameInCertificate=""sql2025.test"">
+			<add name=""strict"" listenOnPort=""1433"" forwardToHost=""db3"" forwardToPort=""1433"" sslCertStoreName=""Root"" sslCertStoreLocation=""CurrentUser"" sslCertSubjectThumbprint=""00"" serverEncryption=""strict"" serverTrustCertificate=""true"" serverHostNameInCertificate=""sql2025.test"" requireClientTds8=""true"">
 				<authenticators>
 					<add name=""test"" dll=""test.dll"" class=""Test.Authenticator""/>
 				</authenticators>
@@ -46,12 +46,14 @@ namespace TDSProxyTests
 				Assert.AreEqual(ServerEncryptionMode.Strict, strict.ServerEncryption);
 				Assert.IsTrue(strict.ServerTrustCertificate);
 				Assert.AreEqual("sql2025.test", strict.ServerHostNameInCertificate);
+				Assert.IsTrue(strict.RequireClientTds8);
 
 				var plain = section.Listeners[1];
 				Assert.AreEqual("plain", plain.Name);
 				Assert.AreEqual(ServerEncryptionMode.Optional, plain.ServerEncryption);
 				Assert.IsFalse(plain.ServerTrustCertificate);
 				Assert.IsTrue(string.IsNullOrEmpty(plain.ServerHostNameInCertificate));
+				Assert.IsFalse(plain.RequireClientTds8);
 			}
 			finally
 			{

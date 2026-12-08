@@ -197,8 +197,10 @@ server leg and by the first byte on the wire for the client leg:
 * Client-side TLS version and cipher selection come from `SslStream` and the OS TLS stack, not from the
   proxy. The proxy does not pin a TLS version.
 * Strict clients do not negotiate `ENCRYPTION`: Phase 0 saw `NotSupported` (0x02) in both directions,
-  and ODBC Driver 18.7 rejected a server response of `0x04`. ALPN `tds/8.0` is offered and selected,
-  but a null selection did not stop the login from completing.
+  and ODBC Driver 18.7 rejected a server response of `0x04`. ALPN `tds/8.0` is offered and selected;
+  by default a null selection does not stop the login from completing, but the optional
+  `requireClientTds8="true"` listener setting rejects a strict client that did not negotiate it (and
+  rejects any 7.x client before PRELOGIN).
 * `src/TDSProtocol/SSLPacket.cs` contains a record-layer version table that maps up to TLS 1.2
   (`0x0303`); it is unused by the proxy and only relevant to consumers of the library.
 
@@ -208,9 +210,10 @@ server leg and by the first byte on the wire for the client leg:
   `serverEncryption="optional"`. A server that requires TDS 8.0 / strict encryption needs
   `serverEncryption="strict"` — see [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). That
   combination has been exercised end to end: a dockerised SQL Server 2025 CU11 instance with
-  `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`, and
-  `SqlServer2025IntegrationTests` now starts SQL Server 2025 with Testcontainers on every `dotnet test`
-  run to cover `serverEncryption="strict"`, `"mandatory"` and `"optional"` through a real listener.
+  `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`. Every
+  `dotnet test` run now starts SQL Server 2025 (`SqlServer2025IntegrationTests`) and SQL Server 2022
+  (`SqlServer2022RegressionTests`) with Testcontainers, covering `serverEncryption="strict"`,
+  `"mandatory"` and `"optional"`, plus the TDS 7.x plaintext and mandatory paths and MARS against 2022.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated
@@ -245,7 +248,8 @@ than line number:
   `SendLogin7DeniedResponse`
 * `TdsVersions` — `LevelOf`, `IsAtLeast72`, `IsAtLeast74`, `ClampTo74`
 * `TdsTlsPacketStream` — packet adapter for the TDS 7.x tunnelled handshake on both legs;
-  `ServerEncryptionMode` — `optional`/`mandatory`/`strict` listener setting (`Configuration/ListenerElement.cs`)
+  `ServerEncryptionMode` — `optional`/`mandatory`/`strict` listener setting and
+  `ListenerElement.RequireClientTds8` (`Configuration/ListenerElement.cs`)
 * `TDSProtocol` — `TDSPreLoginMessage`, `TDSLogin7Message`, `TDSToken`, `TDSTokenStreamMessage`,
   `TDSPacket`, `SMPPacket`
 * The token whitelist is whatever `TDSToken` subclasses exist in `src/TDSProtocol/`; adding a class

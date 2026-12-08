@@ -190,6 +190,17 @@ namespace TDSProxy
 				{
 					log.Error($"Error closing SSL adapter for connection from {_outsideEP}", e);
 				}
+
+				try
+				{
+					// Close the outside socket too: a connection rejected before any TLS object exists
+					// (for example by requireClientTds8) would otherwise leave the client waiting forever.
+					_outsideClient.Close();
+				}
+				catch (Exception e)
+				{
+					log.Error($"Error closing outside client for connection from {_outsideEP}", e);
+				}
 			}
 		}
 
@@ -355,6 +366,14 @@ namespace TDSProxy
 					if (firstByte < 0)
 					{
 						log.DebugFormat("Client {0} closed the connection before sending any data", _outsideEP);
+						return false;
+					}
+
+					if (_listener.RequireClientTds8 && firstByte != 0x16)
+					{
+						log.WarnFormat(
+							"Client {0} did not open with a TLS ClientHello; requireClientTds8 is set, dropping connection",
+							_outsideEP);
 						return false;
 					}
 
@@ -545,9 +564,20 @@ namespace TDSProxy
 			}
 
 			if (_outsideSSL.NegotiatedApplicationProtocol == default)
+			{
+				if (_listener.RequireClientTds8)
+				{
+					log.WarnFormat(
+						"Client {0} completed the TLS handshake without the {1} ALPN protocol; requireClientTds8 is set, dropping connection",
+						_outsideEP,
+						Tds80ApplicationProtocol);
+					return false;
+				}
+
 				log.WarnFormat("Client {0} completed the TDS 8.0 TLS handshake without announcing the {1} ALPN protocol",
 				               _outsideEP,
 				               Tds80ApplicationProtocol);
+			}
 
 			log.DebugFormat(
 				"Established TDS 8.0 strict TLS session with {0} using {1}, cipher suite {2}, ALPN '{3}'",

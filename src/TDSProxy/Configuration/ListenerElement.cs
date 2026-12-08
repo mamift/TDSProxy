@@ -157,6 +157,17 @@ namespace TDSProxy.Configuration
 			[UsedImplicitly] set => base["serverHostNameInCertificate"] = value;
 		}
 
+		/// <summary>
+		/// When true, clients must open with a TLS ClientHello and negotiate the <c>tds/8.0</c> ALPN
+		/// protocol; TDS 7.x clients are dropped before PRELOGIN.
+		/// </summary>
+		[ConfigurationProperty("requireClientTds8", IsRequired = false, DefaultValue = false)]
+		public bool RequireClientTds8
+		{
+			get => (bool)base["requireClientTds8"];
+			[UsedImplicitly] set => base["requireClientTds8"] = value;
+		}
+
 		[ConfigurationProperty("authenticators", IsDefaultCollection = true, IsRequired = true)]
 		[ConfigurationCollection(typeof(AuthenticatorCollection))]
 		public AuthenticatorCollection Authenticators => (AuthenticatorCollection)base["authenticators"];
