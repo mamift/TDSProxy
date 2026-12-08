@@ -25,8 +25,11 @@ namespace TDSProxy
 
 		private static readonly bool VerboseLogging = TDSProxyService.VerboseLogging;
 
-		private const uint MaxTdsVersion = 0x74000004;
+		private const uint MaxTdsVersion = TdsVersions.Tds74;
 		private const ushort MinimumPacketLimit = 512;
+
+		// ALPN protocol id for TDS 8.0 "strict" (TLS before PRELOGIN). See MS-TDS Standards Assignments.
+		private const string Tds80ApplicationProtocol = "tds/8.0";
 
 		internal static int TotalConnections;
 		internal static int ActiveConnectionCount;
@@ -36,8 +39,12 @@ namespace TDSProxy
 		readonly TDSListener _listener;
 		readonly TcpClient _outsideClient;
 		readonly NetworkStream _outsideStream;
-		readonly TdsSslHandshakeAdapter _outsideAdapter;
-		readonly SslStream _outsideSSL;
+
+		// NOTE: both are created by the selected handshake path rather than in the constructor: the TDS 7.x
+		// path layers the SslStream over the packet-wrapping adapter, while the TDS 8.0 strict path wraps
+		// the raw stream directly because TLS runs before any TDS message.
+		TdsSslHandshakeAdapter _outsideAdapter;
+		SslStream _outsideSSL;
 		readonly IPEndPoint _outsideEP;
 		readonly TcpClient _insideClient;
 		readonly NetworkStream _insideStream;
@@ -47,6 +54,7 @@ namespace TDSProxy
 		readonly Task _processingTask;
 
 		TDSPreLoginMessage.EncryptionEnum _encryptionSettingForClient;
+		bool _isStrictClient;
 		ushort _spid;
 		ushort _packetLength = 4096;
 		uint _clientTdsVersion;
@@ -354,8 +362,8 @@ namespace TDSProxy
 			_outsideEP = (IPEndPoint)outsideClient.Client.RemoteEndPoint;
 			_outsideClient = outsideClient;
 			_outsideStream = outsideClient.GetStream();
-			_outsideAdapter = new TdsSslHandshakeAdapter(this);
-			_outsideSSL = new SslStream(_outsideAdapter);
+			// TLS objects are created once the first byte tells us whether this is a TDS 7.x client
+			// (PRELOGIN first, TLS tunnelled afterwards) or a TDS 8.0 strict client (TLS first).
 
 			_insideEP = insideEndPoint;
 			_insideClient = new TcpClient(_insideEP.AddressFamily) {NoDelay = false};
@@ -408,7 +416,7 @@ namespace TDSProxy
 
 				try
 				{
-					_outsideSSL.Close();
+					_outsideSSL?.Close();
 				}
 				catch (Exception e)
 				{
@@ -417,11 +425,11 @@ namespace TDSProxy
 
 				try
 				{
-					_outsideAdapter.Close();
+					_outsideAdapter?.Close();
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing SSL adapter for connection from {_outsideAdapter}", e);
+					log.Error($"Error closing SSL adapter for connection from {_outsideEP}", e);
 				}
 			}
 		}
@@ -430,6 +438,9 @@ namespace TDSProxy
 		{
 			try
 			{
+				if (!await StartClientHandshake().ConfigureAwait(false))
+					return;
+
 				var preLoginFromClient = await ReadPreLoginFromClient().ConfigureAwait(false);
 				if (null == preLoginFromClient)
 					return;
@@ -452,17 +463,22 @@ namespace TDSProxy
 
 				await ProcessAndForwardPreLoginResponse(preLoginResponse).ConfigureAwait(false);
 
-				log.DebugFormat("Starting SSL handshake with {0}", _outsideEP);
-				_state = StateEnum.SslHandshake;
+				// In strict mode the TLS session was established before PRELOGIN, so the tunnelled handshake
+				// of the TDS 7.x flow must not run a second time.
+				if (!_isStrictClient)
+				{
+					log.DebugFormat("Starting SSL handshake with {0}", _outsideEP);
+					_state = StateEnum.SslHandshake;
 
-				try
-				{
-					await _outsideSSL.AuthenticateAsServerAsync(_listener.Certificate).ConfigureAwait(false);
-				}
-				catch (Exception e)
-				{
-					log.Error("Failed to complete SSL handshake with " + _outsideEP, e);
-					return;
+					try
+					{
+						await _outsideSSL.AuthenticateAsServerAsync(_listener.Certificate).ConfigureAwait(false);
+					}
+					catch (Exception e)
+					{
+						log.Error("Failed to complete SSL handshake with " + _outsideEP, e);
+						return;
+					}
 				}
 
 				if (!TDSProxyService.SkipLoginProcessing)
@@ -556,8 +572,114 @@ namespace TDSProxy
 			}
 		}
 
+		/// <summary>
+		/// Decides how the client- and proxy-side encryption is established by looking at the first byte the
+		/// client sends, without consuming it. TDS 8.0 (SQL Server 2022 "strict" and SQL Server 2025) puts a
+		/// TLS ClientHello in front of everything, so the very first byte is a TLS handshake record type
+		/// (0x16). TDS 7.x clients send a PRELOGIN packet type (0x12) instead and tunnel TLS afterwards.
+		/// </summary>
+		/// <returns>False when the connection has already been rejected or abandoned.</returns>
+		private async Task<bool> StartClientHandshake()
+		{
+			// Let's give them 10 seconds to send their info.
+			var cts = new CancellationTokenSource(10_000);
+
+			try
+			{
+				using (cts.Token.Register(() => _outsideStream.Close()))
+				{
+					var firstByte = await PeekFirstClientByteAsync(cts.Token).ConfigureAwait(false);
+					if (firstByte < 0)
+					{
+						log.DebugFormat("Client {0} closed the connection before sending any data", _outsideEP);
+						return false;
+					}
+
+					if (firstByte == 0x16)
+					{
+						_isStrictClient = true;
+						log.DebugFormat(
+							"Client {0} opened with a TLS ClientHello; using TDS 8.0 strict handshake (ALPN {1})",
+							_outsideEP,
+							Tds80ApplicationProtocol);
+						return await StartStrictTlsHandshakeAsync(cts.Token).ConfigureAwait(false);
+					}
+
+					// TDS 7.x: PRELOGIN arrives in the clear and TLS is negotiated after the PreLogin response.
+					_outsideAdapter = new TdsSslHandshakeAdapter(this);
+					_outsideSSL = new SslStream(_outsideAdapter);
+					return true;
+				}
+			}
+			catch (Exception e)
+			{
+				log.Debug($"Error starting handshake for client {_outsideEP}", e);
+				return false;
+			}
+		}
+
+		/// <summary>
+		/// Reads the first byte of the client stream without consuming it, so that the byte stays available
+		/// to whichever handshake path runs next.
+		/// </summary>
+		private async Task<int> PeekFirstClientByteAsync(CancellationToken cancellationToken)
+		{
+			var buffer = new byte[1];
+			var received = await _outsideClient.Client
+			                                    .ReceiveAsync(buffer.AsMemory(0, 1), SocketFlags.Peek, cancellationToken)
+			                                    .ConfigureAwait(false);
+			return received == 0 ? -1 : buffer[0];
+		}
+
+		/// <summary>
+		/// TDS 8.0 strict client leg: TLS is established first, with ALPN "tds/8.0", and PRELOGIN/LOGIN7 are
+		/// then read from inside the TLS stream. The server leg is untouched and remains plaintext TDS 7.x.
+		/// </summary>
+		private async Task<bool> StartStrictTlsHandshakeAsync(CancellationToken cancellationToken)
+		{
+			_state = StateEnum.SslHandshake;
+			_outsideSSL = new SslStream(_outsideStream);
+			var options = new SslServerAuthenticationOptions
+			{
+				ServerCertificate = _listener.Certificate,
+				ApplicationProtocols = new List<SslApplicationProtocol>
+				{
+					new SslApplicationProtocol(Tds80ApplicationProtocol)
+				}
+			};
+
+			try
+			{
+				await _outsideSSL.AuthenticateAsServerAsync(options, cancellationToken).ConfigureAwait(false);
+			}
+			catch (Exception e)
+			{
+				log.Error("Failed to complete TDS 8.0 strict TLS handshake with " + _outsideEP, e);
+				return false;
+			}
+
+			if (_outsideSSL.NegotiatedApplicationProtocol == default)
+				log.WarnFormat("Client {0} completed the TDS 8.0 TLS handshake without announcing the {1} ALPN protocol",
+				               _outsideEP,
+				               Tds80ApplicationProtocol);
+
+			log.DebugFormat(
+				"Established TDS 8.0 strict TLS session with {0} using {1}, cipher suite {2}, ALPN '{3}'",
+				_outsideEP,
+				_outsideSSL.SslProtocol,
+				_outsideSSL.NegotiatedCipherSuite,
+				_outsideSSL.NegotiatedApplicationProtocol);
+
+			// Back to the normal flow: PRELOGIN comes next, but from inside TLS.
+			_state = StateEnum.PreLogin;
+			return true;
+		}
+
 		private async Task<TDSPreLoginMessage> ReadPreLoginFromClient()
 		{
+			// Strict clients already have a TLS session, so every TDS message is read from the SslStream.
+			var clientStream = _isStrictClient ? (Stream)_outsideSSL : _outsideStream;
+
 			//Let's give them 10 seconds to send their info.
 			var cts = new CancellationTokenSource(10_000);
 
@@ -567,10 +689,10 @@ namespace TDSProxy
 				//The underlying read on stream doesn't support cancellation so don't bother
 				//	with sending the cancellation token. This is ugly as hell, but it will
 				//	cause the read to fail.
-				using (cts.Token.Register(() => _outsideStream.Close()))
+				using (cts.Token.Register(() => clientStream.Close()))
 				{
 					// ReSharper disable once MethodSupportsCancellation -- see comment above
-					var packetsFromClient = await TDSPacket.ReadAsync(_outsideStream);
+					var packetsFromClient = await TDSPacket.ReadAsync(clientStream);
 					var packetList = packetsFromClient as List<TDSPacket> ?? packetsFromClient.ToList();
 					_spid = packetList[0].SPID;
 					var message = TDSMessage.FromPackets(packetList, null, TDSMessageType.PreLogin);
@@ -585,19 +707,27 @@ namespace TDSProxy
 
 					if (!preLogin.Encryption.HasValue)
 					{
-						log.DebugFormat("Client {0} sent a PreLogin message without the Encryption setting",
+						if (!_isStrictClient)
+						{
+							log.DebugFormat("Client {0} sent a PreLogin message without the Encryption setting",
+								_outsideEP);
+							return null;
+						}
+
+						log.DebugFormat(
+							"Client {0} sent a strict PreLogin message without the Encryption setting; continuing, the option is ignored in strict mode",
 							_outsideEP);
-						return null;
 					}
 
-					if (preLogin.Encryption == TDSPreLoginMessage.EncryptionEnum.NotSupported)
+					if (!_isStrictClient &&
+					    preLogin.Encryption == TDSPreLoginMessage.EncryptionEnum.NotSupported)
 					{
 						log.DebugFormat(
 							"Client {0} does not support encryption; responding that encryption is required prior to dropping connection",
 							_outsideEP);
 						preLogin.Encryption = TDSPreLoginMessage.EncryptionEnum.Required;
 						// ReSharper disable once MethodSupportsCancellation -- see comment above using block
-						await preLogin.WriteAsPacketsAsync(_outsideStream, _packetLength, _spid).ConfigureAwait(false);
+						await preLogin.WriteAsPacketsAsync(clientStream, _packetLength, _spid).ConfigureAwait(false);
 						return null;
 					}
 
@@ -646,13 +776,22 @@ namespace TDSProxy
 
 		private async Task ProcessAndForwardPreLogin(TDSPreLoginMessage preLoginMessage)
 		{
+			if (_isStrictClient)
+			{
+				// Encryption is implicit in strict mode; the option is documented as ignored, so the client's
+				// value is not a request we have to honour. Answering Strict keeps the response self-describing.
+				_encryptionSettingForClient = TDSPreLoginMessage.EncryptionEnum.Strict;
+			}
 			// We always want to talk SSL to the client (outside)
-			if (TDSProxyService.AllowUnencryptedConnections ||
-			    preLoginMessage.Encryption == TDSPreLoginMessage.EncryptionEnum.On)
+			else if (TDSProxyService.AllowUnencryptedConnections ||
+			         preLoginMessage.Encryption == TDSPreLoginMessage.EncryptionEnum.On)
 				_encryptionSettingForClient = preLoginMessage.Encryption ?? TDSPreLoginMessage.EncryptionEnum.On;
 			else
 				_encryptionSettingForClient = TDSPreLoginMessage.EncryptionEnum.Required;
-			// We never want to talk SSL to the server (inside)
+
+			// We never want to talk SSL to the server (inside), which currently means TDS 7.x plaintext even
+			// for strict clients: the strict client-leg TLS terminates here. Forcing the value is what makes
+			// the SQL Server accept a 7.x login from us.
 			preLoginMessage.Encryption = TDSPreLoginMessage.EncryptionEnum.NotSupported;
 			log.DebugFormat("Forwarding PreLogin request from {0} to {1}", _outsideEP, _insideEP);
 			await preLoginMessage.WriteAsPacketsAsync(_insideStream, _packetLength, _spid).ConfigureAwait(false);
@@ -728,7 +867,11 @@ namespace TDSProxy
 			                _insideEP,
 			                _outsideEP,
 			                preLoginResponse.Encryption);
-			await preLoginResponse.WriteAsPacketsAsync(_outsideStream,
+
+			// For strict clients the response has to travel inside the already established TLS session; for
+			// TDS 7.x clients it goes out in the clear, because their TLS handshake has not happened yet.
+			var clientStream = _isStrictClient ? (Stream)_outsideSSL : _outsideStream;
+			await preLoginResponse.WriteAsPacketsAsync(clientStream,
 			                                           _packetLength,
 			                                           _spid,
 			                                           overrideMessageType: TDSMessageType.TabularResult);
@@ -1112,6 +1255,21 @@ namespace TDSProxy
 				                _outsideEP);
 				if (flushAfterWrite)
 					_outsideSSL.Flush();
+
+				if (_isStrictClient)
+				{
+					// Strict clients treat a bare TCP FIN without a TLS close_notify as truncation. The 7.x
+					// path cannot do this because its SslStream is layered over the packet adapter.
+					try
+					{
+						await _outsideSSL.ShutdownAsync().ConfigureAwait(false);
+					}
+					catch (Exception e)
+					{
+						log.Debug($"Error sending TLS close_notify to {_outsideEP}", e);
+					}
+				}
+
 				_outsideClient.Client.Shutdown(SocketShutdown.Send);
 				_insideClient.Client.Shutdown(SocketShutdown.Receive);
 			}

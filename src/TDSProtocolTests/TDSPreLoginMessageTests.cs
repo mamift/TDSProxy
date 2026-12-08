@@ -82,6 +82,33 @@ namespace TDSProtocolTests
 		}
 
 		[TestMethod]
+		public void TestTds80StrictEncryptionRoundTrip()
+		{
+			TDSPreLoginMessage msg =
+				new TDSPreLoginMessage
+				{
+					Version = new TDSPreLoginMessage.VersionInfo { Version = 0x10000000, SubBuild = 0x0000 },
+					Encryption = TDSPreLoginMessage.EncryptionEnum.Strict,
+					InstValidity = new byte[] { 0x00 },
+					ThreadId = 0x00000DB8,
+					Mars = TDSPreLoginMessage.MarsEnum.Off
+				};
+			msg.GeneratePayload();
+
+			// ENCRYPTION option data: token 0x01, then the value itself, which must be 0x04 for strict.
+			Assert.AreEqual(0x04, msg.Payload[0x20]);
+
+			TDSPreLoginMessage actual = new TDSPreLoginMessage { Payload = msg.Payload };
+			actual.InterpretPayload();
+
+			Assert.AreEqual(TDSPreLoginMessage.EncryptionEnum.Strict, actual.Encryption);
+
+			// Re-serialization must keep the strict value rather than falling back to a known 7.x one.
+			actual.GeneratePayload();
+			EnumerableAssert.AreEqual(msg.Payload, actual.Payload);
+		}
+
+		[TestMethod]
 		public void TestGeneratePayloadSimple()
 		{
 			TDSPreLoginMessage msg =

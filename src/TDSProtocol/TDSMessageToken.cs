@@ -141,7 +141,7 @@ namespace TDSProtocol
 				                     (MsgText?.Length * 2 ?? 0) +
 				                     (ServerName?.Length * 2 ?? 0) +
 				                     (ProcName?.Length * 2 ?? 0) +
-				                     (TdsVersion >= 0x7200000 ? 4 : 2) // LineNumber
+				                     (TdsVersions.IsAtLeast72(TdsVersion) ? 4 : 2) // LineNumber
 			                     );
 			bw.Write(length);
 			bw.Write(Number);
@@ -150,7 +150,7 @@ namespace TDSProtocol
 			bw.WriteUsVarchar(MsgText);
 			bw.WriteBVarchar(ServerName);
 			bw.WriteBVarchar(ProcName);
-			if (TdsVersion >= 0x72000000)
+			if (TdsVersions.IsAtLeast72(TdsVersion))
 				bw.Write(LineNumber);
 			else
 				bw.Write((ushort)LineNumber);
@@ -166,7 +166,7 @@ namespace TDSProtocol
 
 			try
 			{
-				var vsFixedLength = FixedLength + (TdsVersion >= 0x7200000 ? 4 : 2);
+				var vsFixedLength = FixedLength + (TdsVersions.IsAtLeast72(TdsVersion) ? 4 : 2);
 
 				var length = br.ReadUInt16();
 
@@ -189,7 +189,7 @@ namespace TDSProtocol
 				textLen = br.ReadByte();
 				_procName = br.ReadUnicode(textLen);
 
-				_lineNumber = TdsVersion >= 0x72000000 ? br.ReadInt32() : br.ReadUInt16();
+				_lineNumber = TdsVersions.IsAtLeast72(TdsVersion) ? br.ReadInt32() : br.ReadUInt16();
 
 				var lenRead = vsFixedLength + 2 * (_msgText.Length + _serverName.Length + _procName.Length);
 				if (length > lenRead) br.BaseStream.Seek(length - lenRead, SeekOrigin.Current);

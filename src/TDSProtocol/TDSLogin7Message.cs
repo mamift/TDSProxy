@@ -531,7 +531,7 @@ namespace TDSProtocol
 				6 + // ClientID
 				(4 * 2); // ibSSPI, cbSSPI, ibAtchDBFile, cchAtchDBFile
 			// ReSharper restore CommentTypo
-			bool is72OrLater = TdsVersion >= 0x72000000;
+			bool is72OrLater = TdsVersions.IsAtLeast72(TdsVersion);
 			if (is72OrLater)
 				fixedPayloadLength += (2 * 2) + 4; // ibChangePassword, cchChangePassword, cbSSPILong
 			bool hasExtension = (OptionFlags3 & OptionFlags3Enum.Extension) == OptionFlags3Enum.Extension;
@@ -724,9 +724,11 @@ namespace TDSProtocol
 				_clientTimeZone = br.ReadInt32();
 				_clientLCID = (ClientLCIDEnum)br.ReadUInt32();
 
-				var hasExtension = TdsVersion >= 0x74000000 &&
+				// NOTE: TDS 8.0 (0x08000000) must take the 7.4 layout even though the raw DWORD is numerically
+				// below the 7.x encodings, hence the semantic level comparison rather than a raw >=.
+				var hasExtension = TdsVersions.IsAtLeast74(TdsVersion) &&
 				                   (OptionFlags3 & OptionFlags3Enum.Extension) == OptionFlags3Enum.Extension;
-				var is72OrLater = TdsVersion >= 0x72000000;
+				var is72OrLater = TdsVersions.IsAtLeast72(TdsVersion);
 
 				// Read offset/length block
 				var hostNameOffset = br.ReadUInt16(); // MUST point to start of data block

@@ -11,14 +11,28 @@ version behaviour of the proxy as it exists today.
 ## Verdict
 
 * **SQL Server 2025 in its default configuration: expected to work unchanged.** TDS 7.4 was not revised
-  for 2025, so the proxy's `MaxTdsVersion = 0x74000004` ceiling and all its `>= 0x72000000` /
-  `>= 0x74000000` switches remain correct.
-* **TDS 8.0 ("strict encryption"): not supported, and not supportable by configuration.** The proxy
-  assumes a `PRELOGIN`-first handshake; TDS 8.0 sends a TLS ClientHello first. Every strict connection
-  fails at the first read.
-* Strict is opt-in on the server today (`Force Strict Encryption` defaults to off), so this is a
-  "monitor and plan" problem rather than a "broken right now" problem — but SQL Server 2025 widened
-  TDS 8.0 support across the in-box toolchain, so the direction of travel is clear.
+  for 2025, so the proxy's `MaxTdsVersion = 0x74000004` ceiling and its semantic level comparisons
+  remain correct.
+* **TDS 8.0 ("strict encryption") on the client leg: implemented.** A TLS ClientHello as the first byte
+  now selects a TLS-first handshake with ALPN `tds/8.0`, PRELOGIN and LOGIN7 are read from inside that
+  TLS session, and the strict LOGIN7 keeps its 7.4 layout when re-serialized. The server leg is still
+  plaintext TDS 7.x.
+* **TDS 8.0 on the server leg: not implemented.** A server configured with `Force Strict Encryption =
+  Yes` cannot be used yet; that is Phase 3 below.
+* Strict is opt-in on the server today (`Force Strict Encryption` defaults to off), but SQL Server 2025
+  widened TDS 8.0 support across the in-box toolchain, so the direction of travel is clear.
+
+## Implementation status
+
+Progress is tracked in [project-docs/tds8-implementation.md](../project-docs/tds8-implementation.md).
+
+- [ ] Phase 0 — verify the wire facts against a live strict instance (no such instance in this
+      environment; the ⚠️ items are implemented defensively)
+- [x] Phase 1 — separate transport from protocol (client leg)
+- [x] Phase 2 — accept strict clients (client leg)
+- [ ] Phase 3 — talk strict to the server (server leg)
+- [x] Phase 4 — normalize TDS version handling
+- [ ] Phase 5 — config, integration tests, live smoke test, docs (unit tests and this docs update done)
 
 ## Findings
 
@@ -192,6 +206,9 @@ connection unchanged.
 * Pre-login handling changes in strict mode:
   * Do **not** rewrite `Encryption = NotSupported` for the server leg (`TDSConnection.cs:656`) — that
     rewriting only makes sense for the 7.x flow.
+    * _(Deferred to Phase 3 in the implementation: while the server leg is still plaintext 7.x, the
+      value is still forced, otherwise a 7.x server could try to negotiate encryption on a leg that
+      cannot do it. The rewrite disappears when the server leg gains its own transport mode.)_
   * Relax the "client must send the ENCRYPTION option" check (`TDSConnection.cs:586`) if Phase 0 shows
     strict clients omit it.
   * The `NotSupported → Required` retort (`TDSConnection.cs:593-598`) is meaningless in strict mode;
@@ -234,6 +251,10 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   and the stream mis-aligns. Fix that while normalizing.
 * Make `MaxTdsVersion` clamp mode-aware (`TDSConnection.cs:28`, `:863`): clamp to 7.4 when talking 7.x,
   accept `0x08000000` when the session is strict.
+  * _(Deferred to Phase 3 in the implementation: "session is strict" has to mean the **server leg**,
+    because the client leg can be strict while the server leg is 7.x. Until the server leg exists, all
+    sessions are clamped to 7.4 and a strict client's `0x08000000` is rewritten — which is what a 7.x
+    server needs.)_
 * Keep `TDSToken.TdsVersion` at the **7.4 level** even for strict sessions, because the token layouts are
   unchanged. This already falls out of the pre-login-derived table in `SendLogin7DeniedResponse`
   (`TDSConnection.cs:822-835`), which needs no new branch for 2025.

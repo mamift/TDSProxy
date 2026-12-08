@@ -896,6 +896,70 @@ namespace TDSProtocolTests
 			EnumerableAssert.AreEqual(expected, actual);
 		}
 
+		[TestMethod]
+		public void TestTds80Login7RoundTripKeepsFeatureExt()
+		{
+			TDSLogin7Message original =
+				new TDSLogin7Message
+				{
+					TdsVersion = TdsVersions.Tds80,
+					PacketSize = 0x00001000,
+					ClientProgVer = 0x0F000000,
+					ClientPid = 0x00000100,
+					ConnectionId = 0x00000000,
+					OptionFlags1 = TDSLogin7Message.OptionFlags1Enum.ByteOrderX86 | TDSLogin7Message.OptionFlags1Enum.CharsetASCII | TDSLogin7Message.OptionFlags1Enum.FloatFormatIEEE754 | TDSLogin7Message.OptionFlags1Enum.UseDBNotify | TDSLogin7Message.OptionFlags1Enum.DatabaseFatal | TDSLogin7Message.OptionFlags1Enum.SetLangNotify,
+					OptionFlags2 = TDSLogin7Message.OptionFlags2Enum.LanguageFatal | TDSLogin7Message.OptionFlags2Enum.ODBC | TDSLogin7Message.OptionFlags2Enum.UserTypeNormal,
+					TypeFlags = TDSLogin7Message.TypeFlagsEnum.SqlTypeDefault,
+					OptionFlags3 = TDSLogin7Message.OptionFlags3Enum.UnknownCollationHandlingRestricted | TDSLogin7Message.OptionFlags3Enum.Extension,
+					ClientTimeZone = 0,
+					ClientLCID = (TDSLogin7Message.ClientLCIDEnum)0x0409,
+					HostName = "strictclient",
+					UserName = "proxyuser",
+					// ReSharper disable StringLiteralTypo
+					Password = "proxypass",
+					AppName = "strict app",
+					ServerName = "sql2025",
+					ClientInterfaceName = "ODBC",
+					Database = "tempdb",
+					// ReSharper restore StringLiteralTypo
+					ClientID = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 },
+					FeatureExt = new[]
+					{
+						new TDSLogin7Message.FeatureOpt
+						{
+							FeatureId = TDSLogin7Message.FeatureId.Utf8Support,
+							FeatureData = new byte[] { 0x01 }
+						}
+					}
+				};
+			original.GeneratePayload();
+
+			TDSLogin7Message actual = new TDSLogin7Message { Payload = original.Payload };
+			actual.InterpretPayload();
+
+			Assert.AreEqual(TdsVersions.Tds80, actual.TdsVersion);
+			Assert.AreEqual(original.HostName, actual.HostName);
+			Assert.AreEqual(original.UserName, actual.UserName);
+			Assert.IsNotNull(actual.FeatureExt);
+			EnumerableAssert.AreEqual(original.FeatureExt, actual.FeatureExt, FeatureOptComparer.Instance);
+
+			// The proxy clamps the version it forwards to the server leg, but the extension block must survive
+			// the re-serialization: a TDS 8.0 client's LOGIN7 uses the 7.4 layout.
+			actual.TdsVersion = TdsVersions.Tds74;
+			actual.GeneratePayload();
+			var forwardedPayload = actual.Payload;
+
+			TDSLogin7Message reparsed = new TDSLogin7Message { Payload = forwardedPayload };
+			reparsed.InterpretPayload();
+
+			Assert.AreEqual(TdsVersions.Tds74, reparsed.TdsVersion);
+			EnumerableAssert.AreEqual(original.FeatureExt, reparsed.FeatureExt, FeatureOptComparer.Instance);
+
+			// Re-serializing the forwarded message must reproduce the same bytes, extension block included.
+			reparsed.GeneratePayload();
+			EnumerableAssert.AreEqual(forwardedPayload, reparsed.Payload);
+		}
+
 		public class FeatureOptComparer : IComparer<TDSLogin7Message.FeatureOpt>
 		{
 			public static readonly FeatureOptComparer Instance = new FeatureOptComparer();

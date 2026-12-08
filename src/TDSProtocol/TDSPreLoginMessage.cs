@@ -80,7 +80,11 @@ namespace TDSProtocol
 			Off = 0x00,
 			On = 0x01,
 			NotSupported = 0x02,
-			Required = 0x03
+			Required = 0x03,
+
+			// TDS 8.0 "strict": TLS is already established, so the option is documented as ignored.
+			// Included for diagnostics and for responding to strict clients.
+			Strict = 0x04
 		}
 
 		private EncryptionEnum? _encryption;
