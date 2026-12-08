@@ -20,8 +20,9 @@ version behaviour of the proxy as it exists today.
   certificate against the platform trust store.
 * **Classic TLS to the server (`serverEncryption="mandatory"`) is implemented too**, using the
   TDS 7.x tunnelled handshake in the opposite direction. It was initially adapter-tested only because
-  the first live strict instance rejected a plaintext PRELOGIN; the Testcontainers suite now exercises
-  it end to end.
+  the first live strict instance rejected a plaintext PRELOGIN; the Testcontainers suites now exercise
+  it end to end with Microsoft.Data.SqlClient, ODBC Driver 18.7 and a server configured with
+  `Force Encryption = Yes`.
 * Strict is opt-in on the server today (`Force Strict Encryption` defaults to off), but SQL Server 2025
   widened TDS 8.0 support across the in-box toolchain, so the direction of travel is clear.
 
@@ -42,6 +43,10 @@ Progress is tracked in [project-docs/done/tds8-implementation.md](../project-doc
   - [x] Fake strict client/server integration tests and a `TDSConnection`-level suite that needs no
         SQL Server or Docker.
   - [x] TDS 7.x regression pass against a Testcontainers SQL Server 2022 instance.
+  - [x] ODBC Driver 18.7 tunnelled-handshake tests (the container's `sqlcmd`) against both SQL Server
+        2022 and 2025.
+  - [x] `serverEncryption="mandatory"` against a Testcontainers SQL Server 2022 instance with
+        `Force Encryption = Yes`, plus the rejection path when the server leg is `optional`.
 
 ## Findings
 
@@ -340,13 +345,18 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   certificate and an `mssql.conf` into `/var/opt/mssql`, creates a non-`sa` SQL login, and drives a real
   `TDSListener` with `Microsoft.Data.SqlClient`. It covers strict client + strict server leg (including
   MARS), strict client + plaintext server leg, and TDS 7.x `Encrypt=Mandatory` client +
-  `serverEncryption=mandatory`.
+  `serverEncryption=mandatory`, the last both with Microsoft.Data.SqlClient and with the container's
+  `sqlcmd` (ODBC Driver 18.7).
   The container and certificate are disposed by MSTest `ClassCleanup`; Testcontainers also registers a
   resource reaper for abandoned containers. Docker is therefore a prerequisite for `dotnet test`.
 * The TDS 7.x regression pass uses the same harness: `SqlServer2022RegressionTests` starts
   `mcr.microsoft.com/mssql/server:2022-latest` and covers `Encrypt=Optional` and `Encrypt=Mandatory`
-  clients against a plaintext server leg, `Encrypt=Mandatory` against `serverEncryption=mandatory`,
-  `Encrypt=Strict` against a plaintext server leg, and MARS through the mandatory leg.
+  clients against a plaintext server leg, `Encrypt=Mandatory` against `serverEncryption=mandatory`
+  (with Microsoft.Data.SqlClient and with `sqlcmd -N m`), `Encrypt=Strict` against a plaintext server
+  leg, and MARS through the mandatory leg. `SqlServer2022ForceEncryptionTests` starts a third container
+  with `Force Encryption = Yes` and verifies the mandatory server leg against a server that refuses
+  plaintext, plus the `optional`-leg rejection. `sqlcmd` runs inside the container and reaches the
+  proxy on the test host through `host.docker.internal`.
 * `TDSConnectionIntegrationTests` is the Docker-free complement: a hand-written TDS 7.x client and a
   hand-written strict client drive a real `TDSListener`, and fake servers cover a strict TLS-first
   server and a 7.x server that upgrades to tunnelled TLS.
@@ -364,11 +374,14 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
 
 Progress (2026-12-08): Phase 5 is complete. `requireClientTds8` rejects 7.x clients and strict clients
 that do not negotiate ALPN; `TDSConnectionIntegrationTests` drives a real listener with hand-written
-strict and 7.x clients and fake strict/mandatory servers; `SqlServer2022RegressionTests` adds the TDS 7.x
-regression pass; `SqlServer2025IntegrationTests` covers MARS over the strict server leg with a strict
-client. `dotnet test src/TDSProxy.sln` now runs 66 tests: 41 protocol tests, 25 proxy/integration tests
-and two Testcontainers SQL Server instances (2022 and 2025). Still untested: a server configured with
-`Force Encryption = Yes` rather than a client-requested TLS upgrade.
+strict and 7.x clients and fake strict/mandatory servers, including a fake server that answers
+`Required`; `SqlServer2022RegressionTests` adds the TDS 7.x regression pass with Microsoft.Data.SqlClient
+and `sqlcmd -N m` (ODBC Driver 18.7); `SqlServer2025IntegrationTests` covers MARS over the strict server
+leg with a strict client and ODBC 18.7 over the mandatory leg; `SqlServer2022ForceEncryptionTests` runs
+`serverEncryption="mandatory"` against a server with `Force Encryption = Yes`. `dotnet test
+src/TDSProxy.sln` now runs 72 tests: 41 protocol tests, 31 proxy/integration tests and three
+Testcontainers SQL Server instances (two 2022, one 2025). No known coverage gaps remain for the scenarios
+listed in this document.
 
 ### Risks and open questions
 
@@ -391,6 +404,12 @@ and two Testcontainers SQL Server instances (2022 and 2025). Still untested: a s
   one, and the client-leg server disables TLS resumption so it emits no post-handshake session ticket
   while still wrapping. Without that, a ticket wrapped in a TDS packet reaches the client's TLS engine
   and it aborts with `wrong version number`.
+* **`Force Encryption = Yes` answers `Required` only to clients that did not ask for encryption.** The
+  proxy's mandatory server leg sends `ENCRYPTION=On`, so the test server answers `On` and the login
+  proceeds; the `Required` acceptance path is covered by a fake server, and the real forced server
+  proves the leg refuses plaintext by rejecting an `optional` server leg. A client that connects to the
+  proxy in clear and expects the proxy to upgrade on its behalf must therefore configure
+  `serverEncryption="mandatory"`; the proxy never silently relies on the server to force TLS.
 * **MARS inside strict** is unaffected (SMP framing is orthogonal to TLS), and is covered by
   `SqlServer2022RegressionTests.TestMarsThroughMandatoryServerLeg` and
   `SqlServer2025IntegrationTests.TestMarsThroughStrictServerLeg`, the latter using a strict client and a

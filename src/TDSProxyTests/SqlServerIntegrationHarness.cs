@@ -41,7 +41,7 @@ namespace TDSProxyTests
 			_proxyCertificate = proxyCertificate;
 		}
 
-		public static async Task<SqlServerIntegrationHarness> StartAsync(string name, string image)
+		public static async Task<SqlServerIntegrationHarness> StartAsync(string name, string image, bool forceEncryption = false)
 		{
 			var logConfig = new FileInfo(Path.Combine(AppContext.BaseDirectory, "log4net.config"));
 			if (logConfig.Exists)
@@ -58,9 +58,11 @@ namespace TDSProxyTests
 				sqlServer = new MsSqlBuilder(image)
 					.WithPassword(Password)
 					.WithPortBinding(MsSqlBuilder.MsSqlPort, true)
+					// Lets sqlcmd inside the container reach a proxy listener running on the test host.
+					.WithExtraHost("host.docker.internal", "host-gateway")
 					.WithResourceMapping(CreateCertificatePem(certificate), "/var/opt/mssql/certs/server.crt", 10001, 10001, UnixFileModes.UserRead | UnixFileModes.GroupRead | UnixFileModes.OtherRead)
 					.WithResourceMapping(CreatePrivateKeyPem(certificate), "/var/opt/mssql/certs/server.key", 10001, 10001, UnixFileModes.UserRead | UnixFileModes.GroupRead)
-					.WithResourceMapping(CreateMsSqlConf(), "/var/opt/mssql/mssql.conf", 10001, 10001, UnixFileModes.UserRead | UnixFileModes.UserWrite)
+					.WithResourceMapping(CreateMsSqlConf(forceEncryption), "/var/opt/mssql/mssql.conf", 10001, 10001, UnixFileModes.UserRead | UnixFileModes.UserWrite)
 					.Build();
 #pragma warning restore CS0618
 
@@ -88,30 +90,9 @@ namespace TDSProxyTests
 		public async Task AssertLoginAsync(ServerEncryptionMode serverEncryption, SqlConnectionEncryptOption clientEncryption,
 		                                   bool multipleActiveResultSets = false, bool requireClientTds8 = false)
 		{
-			var configuration = new ListenerElement
-			{
-				Name = _name,
-				ListenOnPort = 0,
-				ForwardToHost = "127.0.0.1",
-				ForwardToPort = _sqlServer.GetMappedPublicPort(MsSqlBuilder.MsSqlPort),
-				SslCertStoreName = StoreName.My,
-				SslCertStoreLocation = StoreLocation.CurrentUser,
-				SslCertSubjectThumbprint = _proxyCertificate.Thumbprint,
-				ServerEncryptionName = serverEncryption.ToString().ToLowerInvariant(),
-				ServerTrustCertificate = true,
-				RequireClientTds8 = requireClientTds8
-			};
-			configuration.Authenticators.Add(new AuthenticatorElement
-			{
-				Name = "integration",
-				Dll = typeof(SampleAuthenticator.SampleAuthenticator).Assembly.Location,
-				Class = typeof(SampleAuthenticator.SampleAuthenticator).FullName
-			});
-
 			using var capture = new LogCapture();
 			using var service = new TDSProxyService();
-			using var listener = new TDSListener(service, configuration, _proxyCertificate);
-			Assert.IsNotNull(listener.LocalEndPoint, "The proxy listener did not start; see the test output for the logged error.");
+			using var listener = CreateListener(service, serverEncryption, requireClientTds8);
 
 			// Strict clients always validate the certificate, ignoring TrustServerCertificate, so
 			// pin the proxy certificate for that case instead. ServerCertificate is honoured by the
@@ -149,6 +130,69 @@ namespace TDSProxyTests
 		}
 
 		/// <summary>
+		/// Logs in with the <c>sqlcmd</c> utility bundled in the SQL Server container, which uses Microsoft
+		/// ODBC Driver 18.7. That driver has its own tunnelled TLS behaviour: it sends the ClientHello inside
+		/// PRELOGIN packets but the Finished message and later records as raw TLS, so this covers a second
+		/// implementation of the 7.x handshake besides Microsoft.Data.SqlClient.
+		/// </summary>
+		/// <param name="serverEncryption">How the proxy should protect its connection to SQL Server.</param>
+		/// <param name="encryptionOption">The sqlcmd <c>-N</c> value: <c>o</c>, <c>m</c> or <c>s</c>.</param>
+		public async Task AssertOdbcLoginAsync(ServerEncryptionMode serverEncryption, string encryptionOption)
+		{
+			using var capture = new LogCapture();
+			using var service = new TDSProxyService();
+			using var listener = CreateListener(service, serverEncryption, false);
+			var sqlCmd = await _sqlServer.GetSqlCmdFilePathAsync();
+
+			var result = await _sqlServer.ExecAsync(new[]
+			{
+				sqlCmd,
+				"-S", $"host.docker.internal,{listener.LocalEndPoint.Port}",
+				"-U", LoginName,
+				"-P", LoginPassword,
+				"-C",
+				"-N", encryptionOption,
+				"-d", "master",
+				"-b",
+				"-h", "-1",
+				"-W",
+				"-Q", "SET NOCOUNT ON; SELECT CONCAT('ok:', DB_NAME())"
+			});
+
+			Assert.AreEqual(0L, result.ExitCode, $"sqlcmd failed: {result.Stderr}{result.Stdout}");
+			StringAssert.Contains(result.Stdout, "ok:master");
+			AssertServerLegMode(capture.Messages, serverEncryption);
+		}
+
+		private TDSListener CreateListener(TDSProxyService service, ServerEncryptionMode serverEncryption,
+		                                   bool requireClientTds8)
+		{
+			var configuration = new ListenerElement
+			{
+				Name = _name,
+				ListenOnPort = 0,
+				ForwardToHost = "127.0.0.1",
+				ForwardToPort = _sqlServer.GetMappedPublicPort(MsSqlBuilder.MsSqlPort),
+				SslCertStoreName = StoreName.My,
+				SslCertStoreLocation = StoreLocation.CurrentUser,
+				SslCertSubjectThumbprint = _proxyCertificate.Thumbprint,
+				ServerEncryptionName = serverEncryption.ToString().ToLowerInvariant(),
+				ServerTrustCertificate = true,
+				RequireClientTds8 = requireClientTds8
+			};
+			configuration.Authenticators.Add(new AuthenticatorElement
+			{
+				Name = "integration",
+				Dll = typeof(SampleAuthenticator.SampleAuthenticator).Assembly.Location,
+				Class = typeof(SampleAuthenticator.SampleAuthenticator).FullName
+			});
+
+			var listener = new TDSListener(service, configuration, _proxyCertificate);
+			Assert.IsNotNull(listener.LocalEndPoint, "The proxy listener did not start; see the test output for the logged error.");
+			return listener;
+		}
+
+		/// <summary>
 		/// Opens two readers at the same time; without MARS this throws on the second command. MARS
 		/// traffic is post-login and is forwarded as opaque packets, so this exercises the forwarding
 		/// loop rather than the login token parsing.
@@ -183,10 +227,10 @@ namespace TDSProxyTests
 		}
 
 
-		private static byte[] CreateMsSqlConf() =>
+		private static byte[] CreateMsSqlConf(bool forceEncryption) =>
 			System.Text.Encoding.ASCII.GetBytes(
 				"[network]\n" +
-				"forceencryption = 0\n" +
+				"forceencryption = " + (forceEncryption ? "1" : "0") + "\n" +
 				"tlscert = /var/opt/mssql/certs/server.crt\n" +
 				"tlskey = /var/opt/mssql/certs/server.key\n");
 

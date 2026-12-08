@@ -188,7 +188,9 @@ server leg and by the first byte on the wire for the client leg:
   `serverHostNameInCertificate` or `forwardToHost`. Certificate validation uses the platform trust store;
   `serverTrustCertificate="true"` turns it off for self-signed servers.
 * `mandatory` (server leg): classic tunnelled handshake after the server's PRELOGIN response (TDS 7.x
-  encryption), reusing the same packet adapter in the opposite direction.
+  encryption), reusing the same packet adapter in the opposite direction. Both `On` and `Required`
+  responses are accepted: a server with `Force Encryption = Yes` answers `Required` to a client that
+  did not ask for encryption, while the proxy's request of `On` normally gets `On`.
 * Client leg, TDS 7.x: the TDS-wrapped SSL handshake (TDS packets with type `PreLogin`/`TabularResult`
   carrying raw SSL records), handled by `TdsTlsPacketStream`. Clients tunnel only the handshake: once the
   peer sends a raw TLS record, the adapter stops wrapping its own writes too.
@@ -211,10 +213,12 @@ server leg and by the first byte on the wire for the client leg:
   `serverEncryption="strict"` — see [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). That
   combination has been exercised end to end: a dockerised SQL Server 2025 CU11 instance with
   `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`. Every
-  `dotnet test` run now starts SQL Server 2025 (`SqlServer2025IntegrationTests`) and SQL Server 2022
-  (`SqlServer2022RegressionTests`) with Testcontainers, covering `serverEncryption="strict"`,
-  `"mandatory"` and `"optional"`, plus the TDS 7.x plaintext and mandatory paths and MARS through both
-  the 2022 mandatory and 2025 strict server legs.
+  `dotnet test` run now starts SQL Server 2025 (`SqlServer2025IntegrationTests`), SQL Server 2022
+  (`SqlServer2022RegressionTests`) and a second SQL Server 2022 with `Force Encryption = Yes`
+  (`SqlServer2022ForceEncryptionTests`) with Testcontainers, covering `serverEncryption="strict"`,
+  `"mandatory"` and `"optional"`, the TDS 7.x plaintext and mandatory paths with Microsoft.Data.SqlClient
+  and ODBC Driver 18.7 (`sqlcmd -N m`), MARS through both the 2022 mandatory and 2025 strict server legs,
+  and the rejection of an `optional` server leg by a forced server.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated

@@ -765,6 +765,12 @@ namespace TDSProxy
 							return null;
 						}
 
+						// On (0x01) means the server honoured our request; Required (0x03) means Force
+						// Encryption = Yes forced it to demand TLS even if the PRELOGIN request had asked
+						// for none. Both are satisfied by the tunnelled handshake below.
+						log.DebugFormat("Server {0} accepted mandatory encryption with PRELOGIN ENCRYPTION = {1}",
+						                _insideEP,
+						                preLoginResponse.Encryption);
 						break;
 					default:
 						if (preLoginResponse.Encryption == TDSPreLoginMessage.EncryptionEnum.Required)

@@ -159,6 +159,31 @@ namespace TDSProxyTests
 			Assert.AreEqual(0x74000004u, received.Login7.TdsVersion);
 		}
 
+		[TestMethod]
+		public async Task TestMandatoryServerLegAcceptsRequiredEncryption()
+		{
+			using var capture = new LogCapture();
+			using var certificate = TestCertificate.CreateServerCertificate();
+			// A server with Force Encryption = Yes upgrades a client that did not ask for encryption by
+			// answering Required. The proxy asks On, so SQL Server normally answers On, but the
+			// mandatory leg must satisfy either value.
+			await using var server = new FakeTdsServer(TDSPreLoginMessage.EncryptionEnum.Required, certificate: certificate);
+			var serverTask = server.ServeAsync();
+
+			using var service = new TDSProxyService();
+			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Mandatory);
+			await LoginAsTds7ClientAsync(listener.LocalEndPoint.Port);
+
+			var received = await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
+			Assert.AreEqual(TDSPreLoginMessage.EncryptionEnum.On, received.PreLogin.Encryption,
+				"The proxy did not ask a mandatory server leg for encryption.");
+			Assert.IsTrue(
+				capture.Messages.Any(message => message.Contains("accepted mandatory encryption with PRELOGIN ENCRYPTION = Required")),
+				"The proxy did not accept the server's Required response.");
+			Assert.IsTrue(capture.Messages.Any(message => message.Contains("Established TDS 7.x TLS session with server")),
+				"The proxy did not complete the tunnelled TLS handshake with the server leg.");
+		}
+
 		private static TDSListener CreateListener(TDSProxyService service, X509Certificate2 certificate, int forwardToPort,
 		                                          ServerEncryptionMode serverEncryption, bool requireClientTds8 = false)
 		{
@@ -338,9 +363,11 @@ namespace TDSProxyTests
 				await CreatePreLoginResponse(_responseEncryption).WriteAsPacketsAsync(stream, PacketSize, 0,
 					overrideMessageType: TDSMessageType.TabularResult);
 
-				if (!_strictServer && _responseEncryption == TDSPreLoginMessage.EncryptionEnum.On)
+				if (!_strictServer &&
+				    (_responseEncryption == TDSPreLoginMessage.EncryptionEnum.On ||
+				     _responseEncryption == TDSPreLoginMessage.EncryptionEnum.Required))
 				{
-					// A 7.x server that accepted ENCRYPTION=On upgrades to TLS before LOGIN7.
+					// A 7.x server that accepts or requires encryption upgrades to TLS before LOGIN7.
 					var adapter = new TdsTlsPacketStream(stream, TDSMessageType.TabularResult, PacketSize, 0, "fake server")
 					{
 						Wrapping = true
