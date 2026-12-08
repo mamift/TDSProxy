@@ -154,10 +154,11 @@ the thing that changed). Phase 3 is only required when the *server* enforces str
 
 ### Phase 0 results (live SQL Server 2025)
 
-Run on 2026-12-08 against SQL Server 2025 CU11 (`17.0.5065.9`, Linux container, `network.forcestrict=1`).
-The client was Microsoft ODBC Driver 18.7's `sqlcmd -N s`; TLS was terminated by a throwaway Python
-proxy so PRELOGIN and LOGIN7 could be read in the clear. Nine scenarios covered the direct connection,
-the full proxy, ALPN variations and field tampering.
+Run on 2026-12-08 against SQL Server 2025 CU11 (`17.0.5065.9`,
+`mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04`, `network.forcestrict=1`). The client was
+Microsoft ODBC Driver 18.7's `sqlcmd -N s`; TLS was terminated by a throwaway Python proxy so PRELOGIN
+and LOGIN7 could be read in the clear. Nine scenarios covered the direct connection, the full proxy,
+ALPN variations and field tampering.
 
 | Question | Observed |
 | --- | --- |
