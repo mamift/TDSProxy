@@ -108,6 +108,24 @@
 										</xs:simpleType>
 									</xs:attribute>
 									<xs:attribute name="sslCertSubjectThumbprint" type="xs:string" use="required"/>
+									<xs:attribute name="serverEncryption" use="optional" default="optional">
+										<xs:annotation>
+											<xs:documentation>
+												How the proxy connects to forwardToHost: optional (plaintext TDS 7.x),
+												mandatory (TDS 7.x with TLS negotiated through PRELOGIN) or strict
+												(TDS 8.0, TLS with ALPN tds/8.0 before PRELOGIN).
+											</xs:documentation>
+										</xs:annotation>
+										<xs:simpleType>
+											<xs:restriction base="xs:string">
+												<xs:enumeration value="optional"/>
+												<xs:enumeration value="mandatory"/>
+												<xs:enumeration value="strict"/>
+											</xs:restriction>
+										</xs:simpleType>
+									</xs:attribute>
+									<xs:attribute name="serverTrustCertificate" type="xs:boolean" use="optional" default="false"/>
+									<xs:attribute name="serverHostNameInCertificate" type="tdsp:hostname" use="optional"/>
 								</xs:complexType>
 							</xs:element>
 							<xs:element name="remove" minOccurs="0" maxOccurs="unbounded">

@@ -27,6 +27,11 @@ namespace TDSProxy
 
 		public TDSListener(TDSProxyService service, ListenerElement configuration)
 		{
+			ForwardToHost = configuration.ForwardToHost;
+			ServerEncryption = configuration.ServerEncryption;
+			ServerTrustCertificate = configuration.ServerTrustCertificate;
+			ServerHostNameInCertificate = configuration.ServerHostNameInCertificate;
+
 			IPAddress[] insideAddresses;
 			try
 			{
@@ -132,6 +137,18 @@ namespace TDSProxy
 
 		// ReSharper disable once MemberCanBePrivate.Global
 		public IPEndPoint ForwardTo { get; }
+
+		/// <summary>The host name the listener was configured with, before DNS resolution.</summary>
+		internal string ForwardToHost { get; }
+
+		/// <summary>How the server leg is protected (see <see cref="Configuration.ServerEncryptionMode"/>).</summary>
+		internal Configuration.ServerEncryptionMode ServerEncryption { get; }
+
+		/// <summary>When true, any server certificate is accepted; intended for self-signed servers only.</summary>
+		internal bool ServerTrustCertificate { get; }
+
+		/// <summary>Overrides the name to validate on the server certificate; defaults to <see cref="ForwardToHost"/>.</summary>
+		internal string ServerHostNameInCertificate { get; }
 
 		private void AcceptConnection(IAsyncResult result)
 		{

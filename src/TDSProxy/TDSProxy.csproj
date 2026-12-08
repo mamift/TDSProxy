@@ -45,4 +45,8 @@
     <None Update="log4net.config" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="TDSProxyTests" />
+  </ItemGroup>
+
 </Project>

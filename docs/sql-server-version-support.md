@@ -7,8 +7,10 @@ TDS 7.4 on the server leg. Any SQL Server from 7.0/2000 upward should work in pr
 
 On the **client leg** the proxy also accepts TDS 8.0 ("strict encryption"), as used by `Encrypt=strict`
 clients and enforced by SQL Server 2022/2025 with `Force Strict Encryption = Yes`: a TLS ClientHello as
-the first byte selects a TLS-first handshake with ALPN `tds/8.0`. The server leg is still plaintext
-TDS 7.x, so a server that itself requires strict encryption is not served yet.
+the first byte selects a TLS-first handshake with ALPN `tds/8.0`. The **server leg** is selected per
+listener with `serverEncryption`: `optional` (default, plaintext TDS 7.x), `mandatory` (TDS 7.x with TLS
+negotiated through PRELOGIN) or `strict` (TDS 8.0, TLS with ALPN `tds/8.0` before PRELOGIN). Either leg
+can be strict independently of the other.
 
 What it *is* coupled to is not the server version but the shape of the **login response**. See
 [The login response is the real constraint](#the-login-response-is-the-real-constraint).
@@ -53,9 +55,10 @@ as ignored once TLS is up, so a missing value is only logged for them.
 The proxy then rewrites the message before forwarding: a TDS 7.x client side is forced to encrypt
 (`Encryption = Required` unless `allowunencrypted` was passed on the command line), while a TDS 8.0
 strict client is answered `NotSupported` (0x02) because TLS is already the transport and ODBC Driver
-18.7 rejects `0x04`. The server side is always told `Encryption = NotSupported`
-(`TDSConnection.cs`, `ProcessAndForwardPreLogin` / `ProcessAndForwardPreLoginResponse`). TLS is
-therefore terminated at the proxy — see [TLS notes](#tls-notes).
+18.7 rejects `0x04`. On the server side the forwarded value follows `serverEncryption`: `NotSupported`
+for `optional` (plaintext) and `strict` (what SQL Server 2025 answers itself over strict TLS), `On` for
+`mandatory` (`TDSConnection.cs`, `ProcessAndForwardPreLogin` / `ProcessAndForwardPreLoginResponse`).
+TLS is therefore terminated at the proxy — see [TLS notes](#tls-notes).
 
 ## Login7: mildly version-aware
 
@@ -79,10 +82,11 @@ login7.TdsVersion = TdsVersions.ClampTo74(login7.TdsVersion);
 ```
 
 (`TDSConnection.cs`). The clamp uses the semantic level, not a raw `>=`, so a strict client's
-`0x08000000` is rewritten to `0x74000004` for the still-plaintext 7.x server leg. TDS 7.4 is a no-op,
-and a hypothetical newer client cannot ask the server for a dialect the proxy does not understand. The
-upshot is that **SQL Server 2012, 2014, 2016, 2017, 2019, 2022 and Azure SQL are all indistinguishable
-to the proxy** — they all present as 7.4.
+`0x08000000` is rewritten to `0x74000004` for a non-strict server leg. It is skipped when
+`serverEncryption="strict"`, because that server speaks TDS 8.0 itself and should see the client's
+announced version. TDS 7.4 is a no-op, and a hypothetical newer client cannot ask a 7.x server for a
+dialect the proxy does not understand. The upshot is that **SQL Server 2012, 2014, 2016, 2017, 2019,
+2022 and Azure SQL are all indistinguishable to the proxy** — they all present as 7.4.
 
 ## The login response is the real constraint
 
@@ -175,16 +179,23 @@ federated auth have no meaning in this design.
 
 ## TLS notes
 
-Because the proxy terminates TLS toward the client and speaks plaintext to the server:
+TLS is always terminated at the proxy; each leg has its own shape, selected by `serverEncryption` for the
+server leg and by the first byte on the wire for the client leg:
 
-* Server-side TLS settings (`Force Encryption`, certificate config, TLS versions) are irrelevant — the
-  server never sees an encrypted connection.
+* `optional` (server leg, default): plaintext TDS 7.x. Server-side TLS settings (`Force Encryption`,
+  certificate config, TLS versions) are irrelevant — the server never sees an encrypted connection.
+* `strict` (server leg): `SslStream` as a client before PRELOGIN, ALPN `tds/8.0`, `TargetHost` from
+  `serverHostNameInCertificate` or `forwardToHost`. Certificate validation uses the platform trust store;
+  `serverTrustCertificate="true"` turns it off for self-signed servers.
+* `mandatory` (server leg): classic tunnelled handshake after the server's PRELOGIN response (TDS 7.x
+  encryption), reusing the same packet adapter in the opposite direction.
+* Client leg, TDS 7.x: the TDS-wrapped SSL handshake (TDS packets with type `PreLogin`/`TabularResult`
+  carrying raw SSL records), handled by `TdsTlsPacketStream`. Clients tunnel only the handshake: once the
+  peer sends a raw TLS record, the adapter stops wrapping its own writes too.
+* Client leg, TDS 8.0 strict: TLS negotiates directly on the socket, before any TDS message, advertising
+  ALPN `tds/8.0`; PRELOGIN and LOGIN7 then travel inside the `SslStream`.
 * Client-side TLS version and cipher selection come from `SslStream` and the OS TLS stack, not from the
   proxy. The proxy does not pin a TLS version.
-* There are two client-leg TLS shapes. TDS 7.x uses the TDS-wrapped SSL handshake (TDS packets with type
-  `PreLogin`/`TabularResult` carrying raw SSL records), handled by `TdsSslHandshakeAdapter`. TDS 8.0
-  strict negotiates TLS directly on the socket, before any TDS message, advertising ALPN `tds/8.0`;
-  PRELOGIN and LOGIN7 then travel inside the `SslStream`.
 * Strict clients do not negotiate `ENCRYPTION`: Phase 0 saw `NotSupported` (0x02) in both directions,
   and ODBC Driver 18.7 rejected a server response of `0x04`. ALPN `tds/8.0` is offered and selected,
   but a null selection did not stop the login from completing.
@@ -193,20 +204,18 @@ Because the proxy terminates TLS toward the client and speaks plaintext to the s
 
 ## Practical compatibility
 
-* **Servers**: SQL Server 2000 → 2025, plus Azure SQL, are all expected to work on the wire, as long as
-  the server is not configured to require TDS 8.0 / strict encryption — see
-  [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). A Phase 0 spike did complete strict logins
-  against SQL Server 2025 CU11 through a throwaway TLS-terminating proxy, which validates the wire
-  details, but the proxy itself has not yet been exercised end to end against a live server; the unit
-  tests otherwise only cover message parsing and layout.
+* **Servers**: SQL Server 2000 → 2025, plus Azure SQL, work on the wire with the default
+  `serverEncryption="optional"`. A server that requires TDS 8.0 / strict encryption needs
+  `serverEncryption="strict"` — see [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). That
+  combination has been exercised end to end: a dockerised SQL Server 2025 CU11 instance with
+  `network.forcestrict=1` served logins through the proxy for `sqlcmd -N s`, `-N m` and `-N o`.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated
   security or federated auth are rejected by design.
-* **Not supported**: pre-TDS-7 clients (SQL Server 6.5 and earlier, which have no pre-login message);
-  servers that require TDS 8.0 / strict encryption on the *server* leg (client-leg strict works, the
-  server leg is plaintext TDS 7.x); and clients that refuse to trust a TLS-terminating proxy, which
-  strict encryption is specifically designed to prevent.
+* **Not supported**: pre-TDS-7 clients (SQL Server 6.5 and earlier, which have no pre-login message); and
+  clients that refuse to trust a TLS-terminating proxy, which strict encryption is specifically designed
+  to prevent.
 
 ## Diagnosing a "Login denied"
 
@@ -220,6 +229,10 @@ Because every failure path collapses into a generic message for the client, look
 * *"Unable to resolve forwardToHost=..."* — no login attempt happened at all; DNS/config problem.
 * *"Client ... opened with a TLS ClientHello"* — TDS 8.0 strict detection fired; a failure after this
   line is in the strict TLS handshake, ALPN negotiation or the certificate, not in TDS parsing.
+* *"Failed to complete TDS 8.0 strict TLS handshake with server ..."* — server-leg certificate
+  validation or ALPN failed; the exception text distinguishes a name mismatch from an untrusted root.
+  Check `serverHostNameInCertificate` and the trust store, or set `serverTrustCertificate="true"` for
+  a self-signed server.
 
 ## Keeping this document accurate
 
@@ -229,6 +242,8 @@ than line number:
 * `TDSConnection` — `ReadLogin7FromClient`, `ProcessAndForwardLogin7`, `ReadAndProcessLogin7Response`,
   `SendLogin7DeniedResponse`
 * `TdsVersions` — `LevelOf`, `IsAtLeast72`, `IsAtLeast74`, `ClampTo74`
+* `TdsTlsPacketStream` — packet adapter for the TDS 7.x tunnelled handshake on both legs;
+  `ServerEncryptionMode` — `optional`/`mandatory`/`strict` listener setting (`Configuration/ListenerElement.cs`)
 * `TDSProtocol` — `TDSPreLoginMessage`, `TDSLogin7Message`, `TDSToken`, `TDSTokenStreamMessage`,
   `TDSPacket`, `SMPPacket`
 * The token whitelist is whatever `TDSToken` subclasses exist in `src/TDSProtocol/`; adding a class

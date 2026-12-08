@@ -13,12 +13,14 @@ version behaviour of the proxy as it exists today.
 
 * **SQL Server 2025 in its default configuration: expected to work unchanged.** TDS 7.4 was not revised
   for 2025, so the proxy's 7.4 clamp and its semantic level comparisons remain correct.
-* **TDS 8.0 ("strict encryption") on the client leg: implemented.** A TLS ClientHello as the first byte
+* **TDS 8.0 ("strict encryption"): implemented on both legs.** A TLS ClientHello as the first byte
   now selects a TLS-first handshake with ALPN `tds/8.0`, PRELOGIN and LOGIN7 are read from inside that
-  TLS session, and the strict LOGIN7 keeps its 7.4 layout when re-serialized. The server leg is still
-  plaintext TDS 7.x.
-* **TDS 8.0 on the server leg: not implemented.** A server configured with `Force Strict Encryption =
-  Yes` cannot be used yet; that is Phase 3 below.
+  TLS session, and the strict LOGIN7 keeps its 7.4 layout when re-serialized. A listener can also reach
+  a server that enforces strict encryption with `serverEncryption="strict"`, validating the server
+  certificate against the platform trust store.
+* **Classic TLS to the server (`serverEncryption="mandatory"`) is implemented too**, using the
+  TDS 7.x tunnelled handshake in the opposite direction. It is unit-tested at the adapter level but was
+  not exercised end to end, because the only live strict instance rejects a plaintext PRELOGIN.
 * Strict is opt-in on the server today (`Force Strict Encryption` defaults to off), but SQL Server 2025
   widened TDS 8.0 support across the in-box toolchain, so the direction of travel is clear.
 
@@ -30,9 +32,11 @@ Progress is tracked in [project-docs/tds8-implementation.md](../project-docs/tds
       CU11, `network.forcestrict=1`, ODBC Driver 18.7 `sqlcmd -N s`; see [Phase 0 results](#phase-0-results-live-sql-server-2025))
 - [x] Phase 1 — separate transport from protocol (client leg)
 - [x] Phase 2 — accept strict clients (client leg)
-- [ ] Phase 3 — talk strict to the server (server leg)
+- [x] Phase 3 — talk strict to the server (server leg)
 - [x] Phase 4 — normalize TDS version handling
-- [ ] Phase 5 — config, integration tests, live smoke test, docs (unit tests and this docs update done)
+- [ ] Phase 5 — config, integration tests, live smoke test, docs. The server-leg settings, the live
+      proxy run against a strict SQL Server 2025 and the unit tests are done; `requireClientTds8` and
+      fake strict client/server integration tests remain.
 
 ## Findings
 
@@ -235,6 +239,9 @@ connection unchanged.
     * _(Deferred to Phase 3 in the implementation: while the server leg is still plaintext 7.x, the
       value is still forced, otherwise a 7.x server could try to negotiate encryption on a leg that
       cannot do it. The rewrite disappears when the server leg gains its own transport mode.)_
+
+    _Resolved in Phase 3: the forced value is now mode-aware — `NotSupported` for `optional` and
+    `strict`, `On` for `mandatory`._
   * Relax the "client must send the ENCRYPTION option" check (`TDSConnection.cs:586`) if Phase 0 shows
     strict clients omit it.
   * The `NotSupported → Required` retort (`TDSConnection.cs:593-598`) is meaningless in strict mode;
@@ -262,6 +269,29 @@ plaintext TDS 7.x — sufficient for a client-side rollout.
   `Encryption = Required` (`:690`). That check has to become mode-aware: in `strict`/`mandatory` it is
   expected, not an error.
 
+Implemented on 2026-12-08; the details and live evidence are in
+[project-docs/tds8-implementation.md](../project-docs/tds8-implementation.md):
+
+* `ListenerElement` / `Configuration.xsd`: `serverEncryption` (default `optional`), `serverTrustCertificate`
+  and `serverHostNameInCertificate`. The raw setting is stored as a string because
+  `System.Configuration` matches enum names case-sensitively while the documented spelling is lower case.
+* `strict` wraps the server-leg `NetworkStream` in an `SslStream` **before** PRELOGIN, offering ALPN
+  `tds/8.0` and validating the certificate against `serverHostNameInCertificate` (or `forwardToHost`).
+  A dockerised SQL Server 2025 CU11 instance with `network.forcestrict=1` negotiated TLS 1.3 with ALPN
+  `tds/8.0` and served logins through the proxy for all three client encryption modes (`sqlcmd -N s`,
+  `-N m` and `-N o`).
+* `mandatory` upgrades with the classic tunnelled handshake after the server's PRELOGIN response, reusing
+  the packet adapter in the opposite direction. The strict-only test instance closes a plaintext
+  PRELOGIN, so this mode could not be exercised end to end; it is covered by adapter and TLS round-trip
+  tests only.
+* PRELOGIN is mode-aware: `strict` ignores the server's `ENCRYPTION` answer, `mandatory` requires
+  `On`/`Required`, and `optional` keeps the old "server requires encryption" rejection. A strict server
+  leg is told `NotSupported` (what SQL Server 2025 answers itself), a mandatory one `On`.
+* The LOGIN7 clamp is skipped for a strict server leg, so the client's version reaches a strict server
+  untouched; both modes keep the 7.4 token layouts.
+* Everything after LOGIN7 goes through `InsideTdsStream`, so batches, RPCs, MARS and the server-leg TLS
+  `close_notify` all travel inside the `SslStream`.
+
 ### Phase 4 — Normalize TDS version handling
 
 This is required for Phase 2 to be correct, because of the re-serialization bug above.
@@ -283,6 +313,9 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
     **server leg**'s mode, because the client leg can be strict while the server leg is 7.x. Until the
     server leg exists, all sessions are clamped to 7.4 and a strict client's `0x08000000` is rewritten —
     which is what a 7.x server needs.)_
+
+  _Resolved in Phase 3: `ProcessAndForwardLogin7` skips the clamp when the server leg is `strict`, so a
+  strict server sees the client's announced version unchanged._
 * Keep `TDSToken.TdsVersion` at the **7.4 level** even for strict sessions, because the token layouts are
   unchanged. This already falls out of the pre-login-derived table in `SendLogin7DeniedResponse`
   (`TDSConnection.cs:822-835`), which needs no new branch for 2025.
@@ -300,8 +333,15 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   using `sqlcmd -N s`, plus a regression pass against a 7.x instance (`-N o`). Phase 0 already completed
   the strict login against SQL Server 2025, both directly and through a throwaway TLS-terminating proxy,
   so what remains is exercising `TDSConnection` end to end.
+  * _(Done for the strict server leg on 2026-12-08: `sqlcmd -N s`, `-N m` and `-N o` all logged in
+    through the proxy. A 7.x-instance regression pass is still outstanding.)_
 * Update [sql-server-version-support.md](sql-server-version-support.md) to move 2025 from "expected" to
   "supported" and document the new settings.
+
+Progress (2026-12-08): the server-leg settings, the `TDSProxyTests` project (adapter, TLS round-trip,
+configuration round-trip) and the live smoke test are done, and both documents are updated. Still open:
+`requireClientTds8`, fake strict client/server integration tests, and a `TDSConnection`-level integration
+suite.
 
 ### Risks and open questions
 
@@ -318,8 +358,12 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   and builds may still differ: the `0x08000000` LOGIN7 variant stays supported defensively, and ALPN
   echo is deliberately not required. A regression run with a second driver (e.g. Microsoft.Data.SqlClient
   strict mode) would widen the evidence.
-* **Session resumption / renegotiation** behaviour through a TLS-terminating proxy is untested; the
-  current design has no renegotiation path and none is expected.
+* **TDS 7.x clients tunnel only the handshake, and only the client's first record.** Live testing
+  showed ODBC Driver 18.7 sending the ClientHello in PRELOGIN packets but its Finished and every later
+  record as raw TLS. The packet adapter therefore switches to raw records as soon as the peer sends
+  one, and the client-leg server disables TLS resumption so it emits no post-handshake session ticket
+  while still wrapping. Without that, a ticket wrapped in a TDS packet reaches the client's TLS engine
+  and it aborts with `wrong version number`.
 * **MARS inside strict** should be unaffected (SMP framing is orthogonal to TLS), but it has no test
   coverage today and none for strict mode either.
 
