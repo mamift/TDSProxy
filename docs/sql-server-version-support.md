@@ -3,7 +3,7 @@
 TDSProxy is a TDS protocol proxy for Microsoft SQL Server. It is **not tied to a specific SQL Server
 release**: it speaks TDS 7.x and adapts to whatever the client and server negotiate, with a ceiling of
 TDS 7.4 on the server leg. Any SQL Server from 7.0/2000 upward should work in principle; the modern end
-(2012 and later) is the well-trodden path — the `MaxTdsVersion` constant and every test fixture are 7.4.
+(2012 and later) is the well-trodden path — the 7.4 clamp and every test fixture are 7.4.
 
 On the **client leg** the proxy also accepts TDS 8.0 ("strict encryption"), as used by `Encrypt=strict`
 clients and enforced by SQL Server 2022/2025 with `Force Strict Encryption = Yes`: a TLS ClientHello as
@@ -35,7 +35,7 @@ still outstanding — see [SQL Server 2025 compatibility and the TDS 8.0 impleme
 | Token | Id | Purpose |
 | --- | --- | --- |
 | `Version` | 0x00 | Server version stamp (6 bytes) |
-| `Encryption` | 0x01 | `Off` / `On` / `NotSupported` / `Required` / `Strict` (0x04, TDS 8.0) |
+| `Encryption` | 0x01 | `Off` / `On` / `NotSupported` / `Required` / `Strict` (0x04, parsed for diagnostics only; Phase 0 saw strict clients send `NotSupported`) |
 | `InstOpt` | 0x02 | Instance name (multi-byte, null-terminated) |
 | `ThreadId` | 0x03 | Client thread id |
 | `Mars` | 0x04 | MARS requested |
@@ -50,9 +50,10 @@ For TDS 7.x clients the only hard requirement is that the client sends the `ENCR
 pre-login without it is dropped. TDS 8.0 strict clients may omit it, because the option is documented
 as ignored once TLS is up, so a missing value is only logged for them.
 
-The proxy then rewrites the message before forwarding: the client side is always forced to encrypt
-(`Encryption = Required` unless `allowunencrypted` was passed on the command line, or `Strict` for a
-strict client), and the server side is always told `Encryption = NotSupported`
+The proxy then rewrites the message before forwarding: a TDS 7.x client side is forced to encrypt
+(`Encryption = Required` unless `allowunencrypted` was passed on the command line), while a TDS 8.0
+strict client is answered `NotSupported` (0x02) because TLS is already the transport and ODBC Driver
+18.7 rejects `0x04`. The server side is always told `Encryption = NotSupported`
 (`TDSConnection.cs`, `ProcessAndForwardPreLogin` / `ProcessAndForwardPreLoginResponse`). TLS is
 therefore terminated at the proxy — see [TLS notes](#tls-notes).
 
@@ -65,22 +66,23 @@ announced TDS version (`TdsVersions.LevelOf`, `src/TDSProtocol/TdsVersionLevel.c
 * at least 7.4 **and** `OptionFlags3.Extension` set — the `FeatureExt` block, and `ibFeatureExtLong` may
   only appear in 7.4+
 
-A raw comparison would be wrong for TDS 8.0, whose LOGIN7 `TDSVersion` is `0x08000000` — numerically
-below every 7.x value but structurally identical to 7.4. The level mapping treats it as at least 7.4, so
-a strict client's `FeatureExt` block is preserved when the proxy re-serializes the login.
+A raw comparison would be wrong for a strict client that announces `0x08000000` — numerically below
+every 7.x value but structurally identical to 7.4. The level mapping treats it as at least 7.4, so that
+client's `FeatureExt` block is preserved when the proxy re-serializes the login. The Phase 0 capture
+shows Microsoft ODBC Driver 18.7 actually sends `0x74000004`, but SQL Server 2025 accepts `0x08000000`
+and normalises it to 7.4 in `LOGINACK`, so the mapping stays as a defensive fallback.
 
 The proxy **clamps the announced version at 7.4**:
 
 ```csharp
-if (login7.TdsVersion >= MaxTdsVersion)
-    login7.TdsVersion = MaxTdsVersion;          // MaxTdsVersion = 0x74000004
+login7.TdsVersion = TdsVersions.ClampTo74(login7.TdsVersion);
 ```
 
-(`TDSConnection.cs`). For TDS 7.4 clients this is a no-op, because they already announce `0x74000004`;
-for a TDS 8.0 client it rewrites `0x08000000` to `0x74000004`, which is what the still-plaintext 7.x
-server leg needs. The cap exists so that a hypothetical newer client cannot ask the server for a TDS
-dialect the proxy does not understand. The upshot is that **SQL Server 2012, 2014, 2016, 2017, 2019,
-2022 and Azure SQL are all indistinguishable to the proxy** — they all present as 7.4.
+(`TDSConnection.cs`). The clamp uses the semantic level, not a raw `>=`, so a strict client's
+`0x08000000` is rewritten to `0x74000004` for the still-plaintext 7.x server leg. TDS 7.4 is a no-op,
+and a hypothetical newer client cannot ask the server for a dialect the proxy does not understand. The
+upshot is that **SQL Server 2012, 2014, 2016, 2017, 2019, 2022 and Azure SQL are all indistinguishable
+to the proxy** — they all present as 7.4.
 
 ## The login response is the real constraint
 
@@ -111,6 +113,11 @@ Consequences:
   (`TDSTokenStreamMessage.cs:129`), so only the first batch of the response is interpreted.
 * The only success criterion is *"a `LoginAck` token appeared"*. If it did, the response is forwarded
   to the client byte-for-byte, so anything the proxy did not understand in the tail is still delivered.
+
+`LOGINACK.TDSVersion` is a big-endian DWORD on the wire (`74 00 00 04` in the Phase 0 capture); the
+parser previously read and wrote it little-endian and its `Length` undercounted UTF-16 `ProgName` by a
+factor of two. Both are fixed and covered by `TDSLoginAckTokenTests`, using bytes captured from SQL
+Server 2025.
 
 This is the boundary to watch when wiring up an unfamiliar server or driver: exotic login responses
 (Windows/Azure AD authentication, session recovery, some older or heavily-patched builds) fail here, not
@@ -178,6 +185,9 @@ Because the proxy terminates TLS toward the client and speaks plaintext to the s
   `PreLogin`/`TabularResult` carrying raw SSL records), handled by `TdsSslHandshakeAdapter`. TDS 8.0
   strict negotiates TLS directly on the socket, before any TDS message, advertising ALPN `tds/8.0`;
   PRELOGIN and LOGIN7 then travel inside the `SslStream`.
+* Strict clients do not negotiate `ENCRYPTION`: Phase 0 saw `NotSupported` (0x02) in both directions,
+  and ODBC Driver 18.7 rejected a server response of `0x04`. ALPN `tds/8.0` is offered and selected,
+  but a null selection did not stop the login from completing.
 * `src/TDSProtocol/SSLPacket.cs` contains a record-layer version table that maps up to TLS 1.2
   (`0x0303`); it is unused by the proxy and only relevant to consumers of the library.
 
@@ -185,9 +195,10 @@ Because the proxy terminates TLS toward the client and speaks plaintext to the s
 
 * **Servers**: SQL Server 2000 → 2025, plus Azure SQL, are all expected to work on the wire, as long as
   the server is not configured to require TDS 8.0 / strict encryption — see
-  [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). There is no live-server compatibility matrix
-  in this repository — these conclusions come from the code paths above, and the unit tests only
-  exercise message parsing/layout, not a real server.
+  [the 2025 & TDS 8.0 document](sql-server-2025-tds-8.md). A Phase 0 spike did complete strict logins
+  against SQL Server 2025 CU11 through a throwaway TLS-terminating proxy, which validates the wire
+  details, but the proxy itself has not yet been exercised end to end against a live server; the unit
+  tests otherwise only cover message parsing and layout.
 * **Clients**: anything that speaks pre-login + Login7 and offers the `ENCRYPTION` option — i.e. the
   standard ODBC, OLE DB, SqlClient, JDBC, sqlcmd and go-mssqldb style drivers — plus TDS 8.0 strict
   clients (`Encrypt=strict`, `sqlcmd -N s`), which send TLS before pre-login. Clients using integrated
@@ -215,8 +226,9 @@ Because every failure path collapses into a generic message for the client, look
 The claims above are anchored to specific members, which is why most references are by symbol rather
 than line number:
 
-* `TDSConnection` — `MaxTdsVersion`, `ReadLogin7FromClient`, `ProcessAndForwardLogin7`,
-  `ReadAndProcessLogin7Response`, `SendLogin7DeniedResponse`
+* `TDSConnection` — `ReadLogin7FromClient`, `ProcessAndForwardLogin7`, `ReadAndProcessLogin7Response`,
+  `SendLogin7DeniedResponse`
+* `TdsVersions` — `LevelOf`, `IsAtLeast72`, `IsAtLeast74`, `ClampTo74`
 * `TDSProtocol` — `TDSPreLoginMessage`, `TDSLogin7Message`, `TDSToken`, `TDSTokenStreamMessage`,
   `TDSPacket`, `SMPPacket`
 * The token whitelist is whatever `TDSToken` subclasses exist in `src/TDSProtocol/`; adding a class

@@ -256,3 +256,7 @@ ModelManifest.xml
 
 # GitEye / JGit .project
 /.project
+
+# Agent scratch space (captures, probes, temporary files)
+/scratch/
+/src/scratch/

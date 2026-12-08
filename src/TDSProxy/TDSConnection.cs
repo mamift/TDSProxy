@@ -25,7 +25,6 @@ namespace TDSProxy
 
 		private static readonly bool VerboseLogging = TDSProxyService.VerboseLogging;
 
-		private const uint MaxTdsVersion = TdsVersions.Tds74;
 		private const ushort MinimumPacketLimit = 512;
 
 		// ALPN protocol id for TDS 8.0 "strict" (TLS before PRELOGIN). See MS-TDS Standards Assignments.
@@ -778,9 +777,11 @@ namespace TDSProxy
 		{
 			if (_isStrictClient)
 			{
-				// Encryption is implicit in strict mode; the option is documented as ignored, so the client's
-				// value is not a request we have to honour. Answering Strict keeps the response self-describing.
-				_encryptionSettingForClient = TDSPreLoginMessage.EncryptionEnum.Strict;
+				// Encryption is implicit in strict mode. A live capture of ODBC Driver 18.7 against SQL Server
+				// 2025 CU11 shows the client sending ENCRYPTION=NotSupported (0x02) and the server answering
+				// 0x02; answering Strict (0x04) makes the client fail with "Encryption not supported on SQL
+				// Server". Mirror the server's response instead of inventing a strict-specific value.
+				_encryptionSettingForClient = TDSPreLoginMessage.EncryptionEnum.NotSupported;
 			}
 			// We always want to talk SSL to the client (outside)
 			else if (TDSProxyService.AllowUnencryptedConnections ||
@@ -897,7 +898,7 @@ namespace TDSProxy
 				_packetLength = (ushort)Math.Min(ushort.MaxValue, Math.Max(MinimumPacketLimit, login7.PacketSize));
 				_clientTdsVersion = login7.TdsVersion;
 				if (!string.IsNullOrEmpty(login7.AttachDBFile) ||
-				    (_clientTdsVersion >= 0x72000000 &&
+				    (TdsVersions.IsAtLeast72(_clientTdsVersion) &&
 				     (login7.OptionFlags3 &
 				      TDSLogin7Message.OptionFlags3Enum
 				                      .UserInstance) !=
@@ -1003,8 +1004,9 @@ namespace TDSProxy
 
 		private async Task ProcessAndForwardLogin7(TDSLogin7Message login7, AuthenticationResult authResult)
 		{
-			if (login7.TdsVersion >= MaxTdsVersion)
-				login7.TdsVersion = MaxTdsVersion;
+			// TDS 8.0's 0x08000000 is structurally 7.4 but numerically below every 7.x value, so a raw
+			// "greater than" clamp would leave it untouched and hand it to a plaintext 7.x server leg.
+			login7.TdsVersion = TdsVersions.ClampTo74(login7.TdsVersion);
 			string displayUserAt = (authResult.DisplayUsername ?? login7.UserName) + "@";
 			string ipAddress = _outsideEP.Address.ToString();
 			string host = login7.HostName ?? "";

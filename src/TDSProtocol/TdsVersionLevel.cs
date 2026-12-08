@@ -80,5 +80,13 @@ namespace TDSProtocol
 		/// True when the version uses the TDS 7.4+ LOGIN7 layout (the FeatureExt extension block).
 		/// </summary>
 		public static bool IsAtLeast74(uint tdsVersion) => LevelOf(tdsVersion) >= TdsVersionLevel.Tds74;
+
+		/// <summary>
+		/// Clamps a LOGIN7 version to the highest dialect supported on a plaintext 7.x server leg.
+		/// TDS 8.0 (0x08000000) is structurally 7.4, so it has to be rewritten: its numeric value is
+		/// below the 7.x encodings and would otherwise reach the server unchanged.
+		/// </summary>
+		public static uint ClampTo74(uint tdsVersion) =>
+			IsAtLeast74(tdsVersion) ? Tds74 : tdsVersion;
 	}
 }

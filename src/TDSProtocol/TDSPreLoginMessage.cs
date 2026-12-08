@@ -82,8 +82,10 @@ namespace TDSProtocol
 			NotSupported = 0x02,
 			Required = 0x03,
 
-			// TDS 8.0 "strict": TLS is already established, so the option is documented as ignored.
-			// Included for diagnostics and for responding to strict clients.
+			// 0x04 is reported by some TDS 8.0 sources as the "strict" value. It is parsed for diagnostics
+			// because the option is ignored in strict mode, but it must not be sent in a PRELOGIN response:
+			// Microsoft ODBC Driver 18.7 rejects 0x04 with "Encryption not supported on SQL Server", and
+			// SQL Server 2025 itself answers NotSupported (0x02) even on a force-strict instance.
 			Strict = 0x04
 		}
 

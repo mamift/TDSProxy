@@ -19,7 +19,8 @@ namespace TDSProtocol
 
 		#region Length
 
-		public ushort Length => (ushort)(FixedLength + (ProgName?.Length).GetValueOrDefault());
+		// ProgName is UTF-16, so its characters occupy two bytes each; Length is the token's byte length.
+		public ushort Length => (ushort)(FixedLength + ((ProgName?.Length).GetValueOrDefault() << 1));
 
 		#endregion
 
@@ -109,7 +110,7 @@ namespace TDSProtocol
 		{
 			bw.Write(Length);
 			bw.Write(Interface);
-			bw.Write(TDSVersion);
+			bw.WriteBigEndian(TDSVersion);
 			bw.WriteBVarchar(ProgName);
 			bw.Write(ProgVersion.MajorVer);
 			bw.Write(ProgVersion.MinorVer);
@@ -135,7 +136,8 @@ namespace TDSProtocol
 						Message.Payload);
 
 				_interface = br.ReadByte();
-				_tdsVersion = br.ReadUInt32();
+				// TDSVersion is a big-endian DWORD on the wire; a live SQL Server 2025 login response has 74 00 00 04.
+				_tdsVersion = br.ReadBigEndianUInt32();
 				var pnLength = br.ReadByte();
 				if (pnLength + FixedLength > length)
 					throw new TDSInvalidMessageException(

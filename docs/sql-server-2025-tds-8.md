@@ -1,9 +1,10 @@
 # SQL Server 2025 compatibility and the TDS 8.0 implementation plan
 
 Findings from desk research (Microsoft Open Specifications, SQL Server docs, third-party protocol
-implementations) plus code tracing against commit `d7cc7cc`. **No live SQL Server 2025 instance was
-tested** — everything below is documentation analysis and static reasoning, and the items marked
-⚠️ are third-party-sourced and need a packet capture to confirm.
+implementations), code tracing against commit `d7cc7cc`, and a live Phase 0 capture against a
+dockerised SQL Server 2025 CU11 instance (`17.0.5065.9`) using Microsoft ODBC Driver 18.7 and
+`sqlcmd -N s`. Items marked ⚠️ were third-party-sourced before the capture; the Phase 0 results
+below now supersede them.
 
 Companion document: [SQL Server / TDS version support](sql-server-version-support.md), which covers the
 version behaviour of the proxy as it exists today.
@@ -11,8 +12,7 @@ version behaviour of the proxy as it exists today.
 ## Verdict
 
 * **SQL Server 2025 in its default configuration: expected to work unchanged.** TDS 7.4 was not revised
-  for 2025, so the proxy's `MaxTdsVersion = 0x74000004` ceiling and its semantic level comparisons
-  remain correct.
+  for 2025, so the proxy's 7.4 clamp and its semantic level comparisons remain correct.
 * **TDS 8.0 ("strict encryption") on the client leg: implemented.** A TLS ClientHello as the first byte
   now selects a TLS-first handshake with ALPN `tds/8.0`, PRELOGIN and LOGIN7 are read from inside that
   TLS session, and the strict LOGIN7 keeps its 7.4 layout when re-serialized. The server leg is still
@@ -26,8 +26,8 @@ version behaviour of the proxy as it exists today.
 
 Progress is tracked in [project-docs/tds8-implementation.md](../project-docs/tds8-implementation.md).
 
-- [ ] Phase 0 — verify the wire facts against a live strict instance (no such instance in this
-      environment; the ⚠️ items are implemented defensively)
+- [x] Phase 0 — verify the wire facts against a live strict instance (dockerised SQL Server 2025
+      CU11, `network.forcestrict=1`, ODBC Driver 18.7 `sqlcmd -N s`; see [Phase 0 results](#phase-0-results-live-sql-server-2025))
 - [x] Phase 1 — separate transport from protocol (client leg)
 - [x] Phase 2 — accept strict clients (client leg)
 - [ ] Phase 3 — talk strict to the server (server leg)
@@ -56,10 +56,10 @@ Per [TDS 8.0](https://learn.microsoft.com/en-us/sql/relational-databases/securit
 | First bytes on the socket | `0x12` — PRELOGIN, cleartext | `0x16` — TLS ClientHello |
 | TLS | negotiated via pre-login, handshake records tunnelled inside TDS packets | completes **before** any TDS message |
 | PRELOGIN | cleartext | inside TLS, after the handshake |
-| `ENCRYPTION` option | negotiated | **ignored** (encryption is implicit) |
+| `ENCRYPTION` option | negotiated | **ignored** in practice: ODBC 18.7 sends `NotSupported` (0x02), SQL Server 2025 answers `0x02`, and the client rejects `0x04` |
 | ALPN | none | `tds/8.0` (`74 64 73 2f 38 2e 30`) |
 | Data phase | may be cleartext | always encrypted |
-| `LOGINACK` version | `0x74000004` | reported as `0x74000004` (7.4 level) |
+| `LOGINACK` version | `0x74000004` | `74 00 00 04` on the wire (big-endian DWORD), decoded as `0x74000004` (7.4 level) |
 
 The server discriminates on the first byte — MS-TDS §3.3.5.1
 ([Initial State](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/8bfcbcd2-1baf-4792-8fff-86a63a9e90fa))
@@ -80,12 +80,13 @@ The failure is caught by the `TDSInvalidPacketException` handler and logged at *
 `Client <ep> sent invalid TDS data` with the message `Unrecognized TDS message type 0x16`. The client
 sees a closed socket. That exact log line is the diagnostic signature for "someone turned on strict".
 
-### A second, quieter bug: strict LOGIN7 would be re-serialized as TDS 7.0
+### A second, quieter bug: a strict LOGIN7 could be re-serialized as TDS 7.0
 
-TDS 8.0 clients put `0x08000000` in the LOGIN7 `TDSVersion` field ⚠️ (third-party
-[TDS 8.0 test proxy](https://gitcode.com/ZhaoJun-zfh/sqlserver-driver/blob/main/env/sqlserver_tds8_proxy.py);
-worth confirming with a capture). The proxy reads it back as `0x08000000`, which is **less** than
-`0x72000000`, so:
+Some TDS 8.0 implementations put `0x08000000` in the LOGIN7 `TDSVersion` field ⚠️ (third-party
+[TDS 8.0 test proxy](https://gitcode.com/ZhaoJun-zfh/sqlserver-driver/blob/main/env/sqlserver_tds8_proxy.py)).
+The Phase 0 capture shows that Microsoft ODBC Driver 18.7 actually sends `0x74000004`, so that
+particular client would not hit the raw comparison. A client that does send `0x08000000` would: the
+proxy reads it back as `0x08000000`, which is **less** than `0x72000000`, so:
 
 * `TDSLogin7Message.InterpretPayload` (`TDSLogin7Message.cs:727-729`) takes `is72OrLater = false` and
   `hasExtension = false` — the change-password fields and the entire `FeatureExt` block are skipped.
@@ -95,7 +96,9 @@ worth confirming with a capture). The proxy reads it back as `0x08000000`, which
   view of it.
 
 So even if the handshake were fixed in isolation, the login would be degraded rather than passed
-through. Version handling has to be normalized, not just tolerated.
+through. Version handling has to be normalized, not just tolerated. The Phase 0 tamper scenario
+(`LOGIN7 TDSVersion` rewritten from `0x74000004` to `0x08000000`) confirms that SQL Server 2025
+accepts `0x08000000` and still answers with `0x74000004` in `LOGINACK`.
 
 ### What is already fine
 
@@ -149,19 +152,41 @@ independent**, and each can be upgraded to TDS 8.0 separately.
 Phase 2 alone makes the proxy usable by strict clients (the common case, since the *client* is usually
 the thing that changed). Phase 3 is only required when the *server* enforces strict.
 
-### Phase 0 — Verify the wire facts (spike, ~1–2 days)
+### Phase 0 results (live SQL Server 2025)
 
-Everything in this document that is marked ⚠️ should be confirmed before writing code, against a real
-SQL Server 2025 instance with `Force Strict Encryption = Yes`:
+Run on 2026-12-08 against SQL Server 2025 CU11 (`17.0.5065.9`, Linux container, `network.forcestrict=1`).
+The client was Microsoft ODBC Driver 18.7's `sqlcmd -N s`; TLS was terminated by a throwaway Python
+proxy so PRELOGIN and LOGIN7 could be read in the clear. Nine scenarios covered the direct connection,
+the full proxy, ALPN variations and field tampering.
 
-1. Capture the handshake. Confirm first byte `0x16`, ALPN `tds/8.0`, and whether the client sends ALPN
-   at all when `Encrypt=strict`.
-2. Confirm the strict PRELOGIN `ENCRYPTION` value. A third-party proxy asserts `0x04` ⚠️; MS-TDS says the
-   value is ignored, which suggests some clients may send `0x00`.
-3. Confirm the strict LOGIN7 `TDSVersion` (`0x08000000` ⚠️) and what `LOGINACK` reports back.
-4. Confirm whether a strict client offers ALPN only, or also requires the proxy to echo it.
+| Question | Observed |
+| --- | --- |
+| First byte / ALPN | `0x16`; ClientHello offers exactly `tds/8.0`; server selects `tds/8.0`; TLS 1.3 with `TLS_AES_256_GCM_SHA384` |
+| Client PRELOGIN `ENCRYPTION` | `0x02` (`NotSupported`), not `0x04`; VERSION `12 07 00 01 00 00` (ODBC 18.7) |
+| Server PRELOGIN `ENCRYPTION` | `0x02`; VERSION `11 00 13 C9 00 00` (17.0.5065) |
+| Client LOGIN7 `TDSVersion` | `0x74000004`, not `0x08000000`; length field `373`; packet size `4096` |
+| Server `LOGINACK` `TDSVersion` | bytes `74 00 00 04` on the wire = big-endian `0x74000004` |
+| ALPN echo required? | No. A client-facing handshake with no ALPN selected still completed login |
+| ALPN required on the server leg? | No. Connecting to SQL Server without offering ALPN still completed login; a wrong ALPN (`http/1.1`) failed the handshake |
+| Tampered client PRELOGIN `ENCRYPTION` | `0x00` and `0x04` both still allowed login; the strict client ignores the value |
+| Tampered server PRELOGIN `ENCRYPTION=0x04` | client failed with `Encryption not supported on SQL Server` |
+| Tampered client LOGIN7 `0x08000000` | SQL Server accepted it and `LOGINACK` still reported `0x74000004` |
 
-Output: a short protocol note checked into `docs/`, and unit-test fixtures derived from the capture.
+Conclusions for the implementation:
+
+* The strict client sends `NotSupported` (0x02), not a new "strict" value. The proxy must answer `0x02`
+  as well: answering `0x04` makes ODBC 18.7 fail even though encryption is already implicit.
+* ALPN `tds/8.0` is offered and selected, but neither ALPN echo nor ALPN on the server leg is required
+  for the login to succeed. Advertising it remains useful, but a null selection must not be fatal.
+* `0x08000000` is a valid LOGIN7 version that SQL Server 2025 accepts and normalises to 7.4 in
+  `LOGINACK`. The semantic-level mapping remains necessary for clients that send it.
+* `LOGINACK.TDSVersion` is a big-endian DWORD. The proxy's token parser had read and written it as
+  little-endian, and its `Length` also undercounted UTF-16 program names by a factor of two; both are
+  fixed and covered by a captured-fixture test.
+
+Reproduction artefacts (probe script, captures and summary) are under `scratch/tds8-probe/` and are not
+committed. The committed regression fixtures are the hex payloads in `TDSPreLoginMessageTests` and
+`TDSLoginAckTokenTests`.
 
 ### Phase 1 — Separate transport from protocol (refactor, no behaviour change)
 
@@ -187,7 +212,7 @@ and `_insideStream` is always a plain `NetworkStream`.
   truncate the TLS stream. In strict mode the server leg is TLS, so it needs `SslStream.ShutdownAsync()`
   / dispose before the socket shutdown, exactly as `_outsideSSL.Close()` is relied on today.
 
-Ship this phase on its own — it must be a pure refactor with the existing 25 tests and a live 7.x
+Ship this phase on its own — it must be a pure refactor with the existing test suite and a live 7.x
 connection unchanged.
 
 ### Phase 2 — Accept strict clients (client leg)
@@ -213,8 +238,9 @@ connection unchanged.
     strict clients omit it.
   * The `NotSupported → Required` retort (`TDSConnection.cs:593-598`) is meaningless in strict mode;
     skip it.
-  * Optionally add `Strict = 0x04` to `EncryptionEnum` (`TDSPreLoginMessage.cs:78`) ⚠️ for
-    logging/diagnostics, not for control flow.
+  * `Strict = 0x04` was added to `EncryptionEnum` (`TDSPreLoginMessage.cs:78`) for diagnostics only.
+    Phase 0 showed ODBC 18.7 rejects `0x04` in a server response, so the proxy answers `NotSupported`
+    (0x02), matching what SQL Server 2025 itself sends.
 
 At the end of Phase 2 a strict client can authenticate through the proxy while the server leg stays
 plaintext TDS 7.x — sufficient for a client-side rollout.
@@ -249,12 +275,13 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   today: two of those comparisons use `0x7200000` (one hex digit short) while the other two use
   `0x72000000`, so for a TDS 7.1 session the token-length calculation and the `LineNumber` width disagree
   and the stream mis-aligns. Fix that while normalizing.
-* Make `MaxTdsVersion` clamp mode-aware (`TDSConnection.cs:28`, `:863`): clamp to 7.4 when talking 7.x,
-  accept `0x08000000` when the session is strict.
-  * _(Deferred to Phase 3 in the implementation: "session is strict" has to mean the **server leg**,
-    because the client leg can be strict while the server leg is 7.x. Until the server leg exists, all
-    sessions are clamped to 7.4 and a strict client's `0x08000000` is rewritten — which is what a 7.x
-    server needs.)_
+* Replace the raw `MaxTdsVersion` clamp with a semantic one, `TdsVersions.ClampTo74` (called from
+  `ProcessAndForwardLogin7`): rewrite every 7.4-or-later version — including `0x08000000` — to
+  `0x74000004` while the server leg is 7.x.
+  * _(Deferred to Phase 3 in the implementation: choosing whether to clamp at all has to depend on the
+    **server leg**'s mode, because the client leg can be strict while the server leg is 7.x. Until the
+    server leg exists, all sessions are clamped to 7.4 and a strict client's `0x08000000` is rewritten —
+    which is what a 7.x server needs.)_
 * Keep `TDSToken.TdsVersion` at the **7.4 level** even for strict sessions, because the token layouts are
   unchanged. This already falls out of the pre-login-derived table in `SendLogin7DeniedResponse`
   (`TDSConnection.cs:822-835`), which needs no new branch for 2025.
@@ -268,8 +295,10 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   the `TDSMessageToken` 7.2 off-by-a-hex-digit fix.
 * Integration tests: a fake strict server (TLS-first listener) and a fake strict client, verifying
   detection on `0x16`, ALPN negotiation, and that the 7.x path is untouched.
-* Live smoke test against SQL Server 2025 with `Force Strict Encryption = Yes` using `sqlcmd -N s`, plus
-  a regression pass against a 7.x instance (`-N o`).
+* Live smoke test through the actual proxy against SQL Server 2025 with `Force Strict Encryption = Yes`
+  using `sqlcmd -N s`, plus a regression pass against a 7.x instance (`-N o`). Phase 0 already completed
+  the strict login against SQL Server 2025, both directly and through a throwaway TLS-terminating proxy,
+  so what remains is exercising `TDSConnection` end to end.
 * Update [sql-server-version-support.md](sql-server-version-support.md) to move 2025 from "expected" to
   "supported" and document the new settings.
 
@@ -280,12 +309,14 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
   present a certificate that every client trusts and that matches the hostname clients use; if clients
   also pin certificates, the proxy is out of the picture by design. Supporting TDS 8.0 is therefore as
   much a certificate-distribution decision as an engineering one, and it should be surfaced to whoever
-  owns the deployment before Phase 2 merges.
+  owns the deployment before strict mode is turned on.
 * **Two TLS sessions per connection.** CPU cost roughly doubles in strict mode; the packet-forwarding
   hot path also gains a decrypt/encrypt cycle on both legs. Worth a benchmark before defaulting anything
   to strict.
-* **Unverified wire details** (Phase 0): ALPN requirement, `ENCRYPTION = 0x04`, LOGIN7 `0x08000000`.
-  Each one, if wrong, changes a small amount of Phase 2/4 code but not the overall shape.
+* **Phase 0 resolved the wire details for ODBC Driver 18.7 and SQL Server 2025 CU11.** Other drivers
+  and builds may still differ: the `0x08000000` LOGIN7 variant stays supported defensively, and ALPN
+  echo is deliberately not required. A regression run with a second driver (e.g. Microsoft.Data.SqlClient
+  strict mode) would widen the evidence.
 * **Session resumption / renegotiation** behaviour through a TLS-terminating proxy is untested; the
   current design has no renegotiation path and none is expected.
 * **MARS inside strict** should be unaffected (SMP framing is orthogonal to TLS), but it has no test

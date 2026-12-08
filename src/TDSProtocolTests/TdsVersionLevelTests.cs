@@ -36,5 +36,15 @@ namespace TDSProtocolTests
 			Assert.IsTrue(TdsVersions.IsAtLeast72(TdsVersions.Tds73B));
 			Assert.IsFalse(TdsVersions.IsAtLeast74(TdsVersions.Tds73B));
 		}
+
+		[TestMethod]
+		public void TestClampTo74()
+		{
+			// A strict client's 0x08000000 must be rewritten for a plaintext 7.x server leg.
+			Assert.AreEqual(TdsVersions.Tds74, TdsVersions.ClampTo74(TdsVersions.Tds80));
+			Assert.AreEqual(TdsVersions.Tds74, TdsVersions.ClampTo74(TdsVersions.Tds74));
+			Assert.AreEqual(TdsVersions.Tds73B, TdsVersions.ClampTo74(TdsVersions.Tds73B));
+			Assert.AreEqual(0u, TdsVersions.ClampTo74(0));
+		}
 	}
 }
