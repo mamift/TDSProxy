@@ -27,7 +27,7 @@ namespace TDSProxy
 
 		private bool _stopRequested;
 
-		private static Configuration.TdsProxySection _configuration;
+		private static Configuration.TdsProxySection? _configuration;
 		// ReSharper disable once MemberCanBePrivate.Global
 		public static Configuration.TdsProxySection Configuration
 		{
@@ -36,7 +36,11 @@ namespace TDSProxy
 				if (null == _configuration)
 					try
 					{
-						_configuration = (Configuration.TdsProxySection)ConfigurationManager.GetSection("tdsProxy");
+						// GetSection returns null when the section is absent, so validate instead of returning a
+						// null that every caller would dereference.
+						_configuration = ConfigurationManager.GetSection("tdsProxy") as Configuration.TdsProxySection;
+						if (null == _configuration)
+							throw new ConfigurationErrorsException("The tdsProxy configuration section is missing or not a tdsProxy section.");
 					}
 					catch (Exception e)
 					{
@@ -136,7 +140,7 @@ namespace TDSProxy
 			}
 		}
 
-		public event EventHandler Stopping;
+		public event EventHandler? Stopping;
 
 		private void OnStopping(EventArgs e) => Stopping?.Invoke(this, e);
 

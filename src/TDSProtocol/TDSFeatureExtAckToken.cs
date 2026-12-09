@@ -18,7 +18,7 @@ namespace TDSProtocol
 		public class FeatureAckOpt
 		{
 			public TDSLogin7Message.FeatureId FeatureId { get; set; }
-			public byte[] FeatureAckData { get; set; }
+			public byte[] FeatureAckData { get; set; } = Array.Empty<byte>();
 		}
 
 		private IEnumerable<FeatureAckOpt> _featureAckOpts = Enumerable.Empty<FeatureAckOpt>();

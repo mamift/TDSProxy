@@ -101,9 +101,9 @@ namespace TDSProtocol
 		#region InstValidity
 
 		// null-terminated multi-byte character string. MULTI-BYTE!!!
-		private byte[] _instValidity;
+		private byte[]? _instValidity;
 
-		public byte[] InstValidity
+		public byte[]? InstValidity
 		{
 			get => _instValidity;
 			set
@@ -254,9 +254,9 @@ namespace TDSProtocol
 
 		#region Nonce
 
-		private byte[] _nonce;
+		private byte[]? _nonce;
 
-		public byte[] Nonce
+		public byte[]? Nonce
 		{
 			get => _nonce;
 			set
@@ -272,7 +272,7 @@ namespace TDSProtocol
 
 		#region SslPayload
 
-		public byte[] SslPayload
+		public byte[]? SslPayload
 		{
 			get => Payload;
 			set => Payload = value;

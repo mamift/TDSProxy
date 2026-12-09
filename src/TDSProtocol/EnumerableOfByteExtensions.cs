@@ -6,7 +6,7 @@ namespace TDSProtocol
 {
 	public static class EnumerableOfByteExtensions
 	{
-		public static string FormatAsHex(this IEnumerable<byte> bytes, string prefix = null)
+		public static string? FormatAsHex(this IEnumerable<byte>? bytes, string? prefix = null)
 		{
 			if (null == bytes)
 				return null;

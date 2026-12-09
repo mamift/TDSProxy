@@ -68,9 +68,9 @@ namespace TDSProtocol
 
 		#region MsgText
 
-		private string _msgText;
+		private string? _msgText;
 
-		public string MsgText
+		public string? MsgText
 		{
 			get => _msgText;
 			set
@@ -84,9 +84,9 @@ namespace TDSProtocol
 
 		#region ServerName
 
-		private string _serverName;
+		private string? _serverName;
 
-		public string ServerName
+		public string? ServerName
 		{
 			get => _serverName;
 			set
@@ -100,9 +100,9 @@ namespace TDSProtocol
 
 		#region ProcName
 
-		private string _procName;
+		private string? _procName;
 
-		public string ProcName
+		public string? ProcName
 		{
 			get => _procName;
 			set

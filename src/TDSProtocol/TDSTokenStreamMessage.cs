@@ -13,7 +13,7 @@ namespace TDSProtocol
 
 		#region RawMessage
 
-		public byte[] RawMessage
+		public byte[]? RawMessage
 		{
 			get => Payload;
 			set => Payload = value;

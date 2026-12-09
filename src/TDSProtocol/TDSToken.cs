@@ -110,7 +110,10 @@ namespace TDSProtocol
 					from cls in Assembly.GetExecutingAssembly().GetTypes()
 					where !cls.IsAbstract && typeof(TDSToken).IsAssignableFrom(cls)
 					select cls
-				).ToDictionary(t => MakeConstructor(t)(null).TokenId, MakeConstructor);
+				)
+				// A throwaway instance is only asked for its TokenId, which never touches Message,
+				// so the null is safe here even though real tokens always belong to a message.
+				.ToDictionary(t => MakeConstructor(t)(null!).TokenId, MakeConstructor);
 
 		#endregion
 	}

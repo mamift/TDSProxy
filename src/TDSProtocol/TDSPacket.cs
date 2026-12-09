@@ -30,7 +30,7 @@ namespace TDSProtocol
 		public byte PacketID { get; set; }
 		public byte Window { get; set; }
 
-		public byte[] Payload { get; set; }
+		public byte[] Payload { get; set; } = Array.Empty<byte>();
 
 		public byte[] PacketData
 		{
@@ -76,8 +76,7 @@ namespace TDSProtocol
 		{
 			status &= ~TDSStatus.EndOfMessage;
 
-			message.EnsurePayload();
-			var payload = message.Payload;
+			var payload = message.EnsurePayload();
 			var packet = new byte[Math.Min(payload.Length + HeaderLength, packetLength)];
 			int payloadOffset = 0;
 			int maxPacketPayload = packetLength - HeaderLength;
@@ -223,7 +222,7 @@ namespace TDSProtocol
 				Buffer.BlockCopy(header, 0, packetData, 0, HeaderLength);
 				Buffer.BlockCopy(payload, 0, packetData, HeaderLength, packetBytesRead - HeaderLength);
 				throw new TDSInvalidPacketException(
-					$"Unexpected message type, expected {type} got {(TDSMessageType)header[0]}", null, 0);
+					$"Unexpected message type, expected {type} got {(TDSMessageType)header[0]}", packetData, packetData.Length);
 			}
 
 			if (DumpPackets)

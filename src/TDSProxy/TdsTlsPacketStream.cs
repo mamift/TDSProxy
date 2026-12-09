@@ -33,7 +33,7 @@ namespace TDSProxy
 		readonly ushort _spid;
 		readonly string _peer;
 
-		byte[] _pendingPayload;
+		byte[]? _pendingPayload;
 		int _pendingOffset;
 
 		public TdsTlsPacketStream(Stream innerStream,

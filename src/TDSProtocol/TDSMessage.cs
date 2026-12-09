@@ -12,10 +12,10 @@ namespace TDSProtocol
 	public abstract class TDSMessage
 	{
 		public abstract TDSMessageType MessageType { get; }
-		protected internal byte[] Payload { get; set; }
-		protected internal byte[] ReceivedPayload { get; private set; }
+		protected internal byte[]? Payload { get; set; }
+		protected internal byte[]? ReceivedPayload { get; private set; }
 
-		public static TDSMessage FromPackets(IEnumerable<TDSPacket> packets, TDSMessageType? overrideMessageType = null, TDSMessageType? expectMessageType = null)
+		public static TDSMessage? FromPackets(IEnumerable<TDSPacket>? packets, TDSMessageType? overrideMessageType = null, TDSMessageType? expectMessageType = null)
 		{
 			if (null == packets)
 				return null;
@@ -54,8 +54,8 @@ namespace TDSProtocol
 			return message;
 		}
 
-		public virtual string DumpReceivedPayload(string prefix = null) => ReceivedPayload.FormatAsHex(prefix);
-		public virtual string DumpPayload(string prefix = null) => Payload.FormatAsHex(prefix);
+		public virtual string? DumpReceivedPayload(string? prefix = null) => ReceivedPayload.FormatAsHex(prefix);
+		public virtual string? DumpPayload(string? prefix = null) => Payload.FormatAsHex(prefix);
 
 		public void WriteAsPackets(Stream stream, ushort packetLength, ushort spid, TDSStatus status = TDSStatus.Normal, TDSMessageType? overrideMessageType = null)
 		{
@@ -79,10 +79,11 @@ namespace TDSProtocol
 			return TDSPacket.WriteMessageAsync(stream, packetLength, spid, this, cancellationToken, status, overrideMessageType);
 		}
 
-		internal void EnsurePayload()
+		internal byte[] EnsurePayload()
 		{
 			if (null == Payload)
 				GeneratePayload();
+			return Payload!;
 		}
 
 		protected internal abstract void GeneratePayload();

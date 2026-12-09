@@ -10,15 +10,13 @@ namespace TDSProtocol
 
 		public TDSInvalidMessageException(string message,
 		                                  TDSMessageType type,
-		                                  byte[] payload,
-		                                  Exception innerException = null) : base(message, innerException)
+		                                  byte[]? payload,
+		                                  Exception? innerException = null) : base(message, innerException)
 		{
 			MessageType = type;
-			Payload = new byte[payload.Length];
-			Buffer.BlockCopy(payload, 0, Payload, 0, payload.Length);
+			Payload = payload == null ? Array.Empty<byte>() : (byte[])payload.Clone();
 		}
 
-
-		public string PayloadFormatted => Payload.FormatAsHex();
+		public string PayloadFormatted => Payload.FormatAsHex()!;
 	}
 }

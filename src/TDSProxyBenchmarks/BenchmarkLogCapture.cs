@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
+using Serilog.Formatting.Display;
 
 namespace TDSProxyBenchmarks
 {
@@ -39,11 +41,20 @@ namespace TDSProxyBenchmarks
 
 		private sealed class CaptureSink : ILogEventSink
 		{
+			private static readonly MessageTemplateTextFormatter TextFormatter = new MessageTemplateTextFormatter("{Message:l}");
+
 			private readonly ConcurrentQueue<string> _messages = new ConcurrentQueue<string>();
 
 			public IReadOnlyList<string> Messages => _messages.ToArray();
 
-			public void Emit(LogEvent logEvent) => _messages.Enqueue(logEvent.RenderMessage());
+			public void Emit(LogEvent logEvent)
+			{
+				// {Message:l}, not LogEvent.RenderMessage(): the latter quotes string properties, which
+				// would not match the phrases the benchmark host greps for.
+				var writer = new StringWriter();
+				TextFormatter.Format(logEvent, writer);
+				_messages.Enqueue(writer.ToString().TrimEnd());
+			}
 		}
 	}
 }

@@ -60,9 +60,9 @@ namespace TDSProtocol
 
 		// ReSharper disable IdentifierTypo
 
-		private string _progName;
+		private string? _progName;
 
-		public string ProgName
+		public string? ProgName
 		{
 			get => _progName;
 			set

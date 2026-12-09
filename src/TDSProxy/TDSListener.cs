@@ -18,11 +18,13 @@ namespace TDSProxy
 		static readonly ILogger log = Log.ForContext<TDSListener>();
 
 		readonly TDSProxyService _service;
-		readonly TcpListener _tcpListener;
-		readonly CompositionContainer _mefContainer;
+		readonly TcpListener? _tcpListener;
+		readonly CompositionContainer? _mefContainer;
 		volatile bool _stopped;
 
-		internal readonly X509Certificate Certificate;
+		// Null when construction bailed out early; every such path also sets _stopped, so the public
+		// surface either throws ObjectDisposedException or reports a null endpoint instead of using it.
+		internal readonly X509Certificate? Certificate;
 
 		public TDSListener(TDSProxyService service, ListenerElement configuration)
 			: this(service, configuration, null)
@@ -33,8 +35,9 @@ namespace TDSProxy
 		/// Creates a listener that uses the supplied certificate instead of looking one up in a
 		/// certificate store. Intended for tests and for hosts that already own the certificate.
 		/// </summary>
-		internal TDSListener(TDSProxyService service, ListenerElement configuration, X509Certificate2 certificate)
+		internal TDSListener(TDSProxyService service, ListenerElement configuration, X509Certificate2? certificate)
 		{
+			_service = service;
 			ForwardToHost = configuration.ForwardToHost;
 			ServerEncryption = configuration.ServerEncryption;
 			ServerTrustCertificate = configuration.ServerTrustCertificate;
@@ -63,26 +66,25 @@ namespace TDSProxy
 			}
 			ForwardTo = new IPEndPoint(insideAddresses.First(), configuration.ForwardToPort);
 
-			_service = service;
-
 			var bindToEP = new IPEndPoint(configuration.BindToAddress ?? IPAddress.Any, configuration.ListenOnPort);
 
 			try
 			{
 				var catalog = new AggregateCatalog(from AuthenticatorElement a in configuration.Authenticators
-				                                   select new AssemblyCatalog(a.Dll));
-				_mefContainer = new CompositionContainer(catalog);
+                                   				                                   select new AssemblyCatalog(a.Dll));
+				var container = new CompositionContainer(catalog);
+				_mefContainer = container;
 
-                _authenticators = _mefContainer.GetExports<IAuthenticator>().ToArray();
-                if (!_authenticators.Any())
-                {
-                    throw new InvalidOperationException("No authenticators");
-                }
+				_authenticators = container.GetExports<IAuthenticator>().ToArray();
+				if (!_authenticators.Any())
+				{
+					throw new InvalidOperationException("No authenticators");
+				}
 			}
 			catch (CompositionException ce)
 			{
 				log.Error(ce, "Failed to find an authenticator. Composition errors:\r\n\t" +
-					string.Join("\r\n\t", ce.Errors.Select(err => "Element: " + err.Element.DisplayName + ", Error: " + err.Description)));
+ 				string.Join("\r\n\t", ce.Errors.Select(err => "Element: " + err.Element?.DisplayName + ", Error: " + err.Description)));
 				Dispose();
 				return;
 			}
@@ -93,15 +95,12 @@ namespace TDSProxy
 				return;
 			}
 
-			if (certificate != null)
-			{
-				Certificate = certificate;
-			}
-			else
+			X509Certificate2? loadedCertificate = certificate;
+			if (null == loadedCertificate)
 			{
 				try
 				{
-					Certificate = LoadCertificate(configuration);
+					loadedCertificate = LoadCertificate(configuration);
 				}
 				catch (Exception e)
 				{
@@ -110,36 +109,40 @@ namespace TDSProxy
 					return;
 				}
 
-				if (Certificate == null)
+				if (null == loadedCertificate)
 				{
 					Dispose();
 					return;
 				}
 			}
+			Certificate = loadedCertificate;
 
-			_tcpListener = new TcpListener(bindToEP);
-			_tcpListener.Start();
-			LocalEndPoint = (IPEndPoint)_tcpListener.LocalEndpoint;
-			_tcpListener.BeginAcceptTcpClient(AcceptConnection, _tcpListener);
+			var tcpListener = new TcpListener(bindToEP);
+			_tcpListener = tcpListener;
+			tcpListener.Start();
+			LocalEndPoint = (IPEndPoint)tcpListener.LocalEndpoint;
+			tcpListener.BeginAcceptTcpClient(AcceptConnection, tcpListener);
 
 			_service.AddListener(this);
 
-			log.Information("Listening on {BindToEP} and forwarding to {ForwardTo} (SSL cert DN {Subject}; expires {Expires} serial {Serial}; authenticators {Authenticators})", bindToEP, ForwardTo, Certificate.Subject, Certificate.GetSerialNumberString(), string.Join(", ", from a in Authenticators select a.GetType().FullName), Certificate.GetExpirationDateString());
+			log.Information("Listening on {BindToEP} and forwarding to {ForwardTo} (SSL cert DN {Subject}; expires {Expires} serial {Serial}; authenticators {Authenticators})", bindToEP, ForwardTo, loadedCertificate.Subject, loadedCertificate.GetSerialNumberString(), string.Join(", ", from a in Authenticators select a.GetType().FullName), loadedCertificate.GetExpirationDateString());
 		}
 
 		//public IAuthenticator Authenticator { get; private set; }
-		private Lazy<IAuthenticator>[] _authenticators;
+		private Lazy<IAuthenticator>[]? _authenticators;
 
 		public IEnumerable<Lazy<IAuthenticator>> Authenticators =>
 			!_stopped
-				? (Lazy<IAuthenticator>[])_authenticators.Clone()
+				? (Lazy<IAuthenticator>[])_authenticators!.Clone()
 				: throw new ObjectDisposedException(nameof(TDSListener));
 
 		// ReSharper disable once MemberCanBePrivate.Global
-		public IPEndPoint ForwardTo { get; }
+		// Null only when construction bailed out before DNS resolution, in which case _stopped is set
+		// and no connection is ever accepted.
+		public IPEndPoint? ForwardTo { get; }
 
 		/// <summary>The endpoint the listener actually bound to; useful when the configured port is 0.</summary>
-		internal IPEndPoint LocalEndPoint { get; }
+		internal IPEndPoint? LocalEndPoint { get; }
 
 		/// <summary>The host name the listener was configured with, before DNS resolution.</summary>
 		internal string ForwardToHost { get; }
@@ -154,7 +157,7 @@ namespace TDSProxy
 		internal bool ServerTrustCertificate { get; }
 
 		/// <summary>Overrides the name to validate on the server certificate; defaults to <see cref="ForwardToHost"/>.</summary>
-		internal string ServerHostNameInCertificate { get; }
+		internal string? ServerHostNameInCertificate { get; }
 
 		private void AcceptConnection(IAsyncResult result)
 		{
@@ -164,7 +167,11 @@ namespace TDSProxy
 			try
 			{
 				// Get connection
-				TcpClient readClient = ((TcpListener)result.AsyncState).EndAcceptTcpClient(result);
+				var listener = (TcpListener?)result.AsyncState ?? _tcpListener;
+				if (null == listener)
+					return;
+
+				var readClient = listener.EndAcceptTcpClient(result);
 
 				//Log as Info so we have the open (and the close elsewhere)
 				log.Information("Accepted connection from {RemoteEndPoint} on {LocalEndPoint}, will forward to {ForwardTo}", readClient.Client.RemoteEndPoint, readClient.Client.LocalEndPoint, ForwardTo);
@@ -178,8 +185,15 @@ namespace TDSProxy
 				}
 
 				// Process this connection
+				var forwardTo = ForwardTo;
+				if (null == forwardTo)
+				{
+					readClient.Close();
+					return;
+				}
+
 				// ReSharper disable once ObjectCreationAsStatement -- constructed object registers itself
-				new TDSConnection(_service, this, readClient, ForwardTo);
+				new TDSConnection(_service, this, readClient, forwardTo);
 			}
 			catch (ObjectDisposedException)
 			{
@@ -197,13 +211,13 @@ namespace TDSProxy
 
 			try
 			{
-				_tcpListener.BeginAcceptTcpClient(AcceptConnection, _tcpListener);
+				_tcpListener?.BeginAcceptTcpClient(AcceptConnection, _tcpListener);
 			}
 			catch (ObjectDisposedException) { /* We're shutting down, ignore */ }
 			catch (InvalidOperationException) { /* The listener has already been stopped. */ }
 		}
 
-		private static X509Certificate2 LoadCertificate(ListenerElement configuration)
+		private static X509Certificate2? LoadCertificate(ListenerElement configuration)
 		{
 			log.Debug("Opening SSL certificate store {SslCertStoreLocation}.{SslCertStoreName}", configuration.SslCertStoreLocation, configuration.SslCertStoreName);
 			using var store = new X509Store(configuration.SslCertStoreName, configuration.SslCertStoreLocation);

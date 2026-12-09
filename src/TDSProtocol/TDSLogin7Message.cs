@@ -281,9 +281,9 @@ namespace TDSProtocol
 
 		#region HostName
 
-		private string _hostName;
+		private string? _hostName;
 
-		public string HostName
+		public string? HostName
 		{
 			get => _hostName;
 			set
@@ -297,9 +297,9 @@ namespace TDSProtocol
 
 		#region UserName
 
-		private string _userName;
+		private string? _userName;
 
-		public string UserName
+		public string? UserName
 		{
 			get => _userName;
 			set
@@ -313,9 +313,9 @@ namespace TDSProtocol
 
 		#region Password
 
-		private string _password;
+		private string? _password;
 
-		public string Password
+		public string? Password
 		{
 			get => _password;
 			set
@@ -329,9 +329,9 @@ namespace TDSProtocol
 
 		#region AppName
 
-		private string _appName;
+		private string? _appName;
 
-		public string AppName
+		public string? AppName
 		{
 			get => _appName;
 			set
@@ -345,9 +345,9 @@ namespace TDSProtocol
 
 		#region ServerName
 
-		private string _serverName;
+		private string? _serverName;
 
-		public string ServerName
+		public string? ServerName
 		{
 			get => _serverName;
 			set
@@ -375,12 +375,12 @@ namespace TDSProtocol
 		public class FeatureOpt
 		{
 			public FeatureId FeatureId { get; set; }
-			public byte[] FeatureData { get; set; }
+			public byte[] FeatureData { get; set; } = Array.Empty<byte>();
 		}
 
-		private IEnumerable<FeatureOpt> _featureExt;
+		private IEnumerable<FeatureOpt>? _featureExt;
 
-		public IEnumerable<FeatureOpt> FeatureExt
+		public IEnumerable<FeatureOpt>? FeatureExt
 		{
 			get => _featureExt;
 			set
@@ -394,9 +394,9 @@ namespace TDSProtocol
 
 		#region ClientInterfaceName
 
-		private string _clientInterfaceName;
+		private string? _clientInterfaceName;
 
-		public string ClientInterfaceName
+		public string? ClientInterfaceName
 		{
 			get => _clientInterfaceName;
 			set
@@ -410,9 +410,9 @@ namespace TDSProtocol
 
 		#region Language
 
-		private string _language;
+		private string? _language;
 
-		public string Language
+		public string? Language
 		{
 			get => _language;
 			set
@@ -426,9 +426,9 @@ namespace TDSProtocol
 
 		#region Database
 
-		private string _database;
+		private string? _database;
 
-		public string Database
+		public string? Database
 		{
 			get => _database;
 			set
@@ -442,9 +442,9 @@ namespace TDSProtocol
 
 		#region ClientID
 
-		private byte[] _clientID;
+		private byte[]? _clientID;
 
-		public byte[] ClientID
+		public byte[]? ClientID
 		{
 			get => _clientID;
 			set
@@ -462,9 +462,9 @@ namespace TDSProtocol
 
 		#region SSPI
 
-		private byte[] _sspi;
+		private byte[]? _sspi;
 
-		public byte[] SSPI
+		public byte[]? SSPI
 		{
 			get => _sspi;
 			set
@@ -478,9 +478,9 @@ namespace TDSProtocol
 
 		#region AttachDBFile
 
-		private string _attachDBFile;
+		private string? _attachDBFile;
 
-		public string AttachDBFile
+		public string? AttachDBFile
 		{
 			get => _attachDBFile;
 			set
@@ -494,9 +494,9 @@ namespace TDSProtocol
 
 		#region ChangePassword
 
-		private string _changePassword;
+		private string? _changePassword;
 
-		public string ChangePassword
+		public string? ChangePassword
 		{
 			get => _changePassword;
 			set
@@ -688,19 +688,23 @@ namespace TDSProtocol
 
 		protected internal override void InterpretPayload()
 		{
-			using (var ms = new MemoryStream(Payload))
+			// Payload is always present: FromPackets assigns it before calling us, and this method
+			// only ever writes fields (never properties), so nothing can clear it mid-parse.
+			var payload = Payload ?? throw new TDSInvalidMessageException(
+				"Login7 message has no payload to interpret", MessageType, Array.Empty<byte>());
+			using (var ms = new MemoryStream(payload))
 			using (var br = new BinaryReader(ms))
 			{
 				// Read fixed data
 				var length = br.ReadInt32();
-				if (length != Payload.Length)
-					log.Warning("Payload length mismatch - message length = {Length} but length field says {Length2}", Payload.Length, length);
+				if (length != payload.Length)
+					log.Warning("Payload length mismatch - message length = {Length} but length field says {Length2}", payload.Length, length);
 
-				if (length > Payload.Length)
+				if (length > payload.Length)
 					throw new TDSInvalidMessageException(
-						$"Payload length was {Payload.Length}, but login length field was {length}",
+						$"Payload length was {payload.Length}, but login length field was {length}",
 						MessageType,
-						Payload);
+						payload);
 
 				// NOTE: setting fields NOT properties here because setting properties wipes out Payload
 				_tdsVersion = br.ReadUInt32();
@@ -771,7 +775,7 @@ namespace TDSProtocol
 					throw new TDSInvalidMessageException(
 						$"Fixed length part of message is {fixedEndOffset} bytes but ibHostName was at {hostNameOffset}",
 						MessageType,
-						Payload);
+						payload);
 				uint EndOffset(uint startOffset, uint itemLength) => itemLength > 0 ? startOffset + itemLength : 0;
 				var dataEndOffset = new[]
 				{
@@ -794,7 +798,7 @@ namespace TDSProtocol
 					throw new TDSInvalidMessageException(
 						$"'data' block does not fit in message length - block extends to {dataEndOffset} but message length only {length}",
 						MessageType,
-						Payload);
+						payload);
 
 				// Read data pointed to by offset/length block
 				_hostName = 0 == hostNameLength ? null : br.ReadUnicodeAt(hostNameOffset, hostNameLength);
@@ -810,7 +814,7 @@ namespace TDSProtocol
 							"Client indicated extension was present but did not allocated enough space for ibFeatureExtLong " +
 							$"(cbExtension = {extensionLength}, expected 4)",
 							MessageType,
-							Payload);
+							payload);
 
 					if (extensionLength > 4)
 						log.Warning("cbExtension value was unexpected - actual = {ExtensionLength}, expected = 4", extensionLength);
@@ -825,14 +829,14 @@ namespace TDSProtocol
 								"ibFeatureExt pointed to within fixed portion of message " +
 								$"(ibFeatureExt = {featureExtOffset}, end of fixed data at {fixedEndOffset})",
 								MessageType,
-								Payload);
+								payload);
 
 						if (featureExtOffset >= hostNameOffset && featureExtOffset < dataEndOffset)
 							throw new TDSInvalidMessageException(
 								"ibFeatureExt pointed to within data block " +
 								$"(ibFeatureExt = {featureExtOffset}, data from {hostNameOffset} to {dataEndOffset})",
 								MessageType,
-								Payload);
+								payload);
 					}
 				}
 
@@ -864,7 +868,7 @@ namespace TDSProtocol
 						if (ms.Position >= length)
 							throw new TDSInvalidMessageException("Terminator not found in FeatureExt block",
 							                                     MessageType,
-							                                     Payload);
+							                                     payload);
 
 						var feature = new FeatureOpt {FeatureId = (FeatureId)br.ReadByte()};
 						if (feature.FeatureId == FeatureId.Terminator)
@@ -874,14 +878,14 @@ namespace TDSProtocol
 							throw new TDSInvalidMessageException(
 								$"End of message came in middle of feature header for feature {feature.FeatureId}",
 								MessageType,
-								Payload);
+								payload);
 
 						var featureLength = br.ReadInt32();
 						if (ms.Position + featureLength > length)
 							throw new TDSInvalidMessageException(
 								$"End of message came in middle of feature data for feature {feature.FeatureId}",
 								MessageType,
-								Payload);
+								payload);
 
 						feature.FeatureData = br.ReadBytes(featureLength);
 						featureExt.Add(feature);
@@ -892,7 +896,7 @@ namespace TDSProtocol
 							"FeatureExt block overlapped data block, " +
 							$"FeatureExt from {featureExtOffset} to {ms.Position}, data starts at {hostNameOffset}",
 							MessageType,
-							Payload);
+							payload);
 
 					FeatureExt = featureExt;
 				}
@@ -906,7 +910,7 @@ namespace TDSProtocol
 						var dumpDir = ConfigurationManager.AppSettings["DumpDirectory"];
 						var dumpId = Guid.NewGuid().ToString("D") + ".log";
 						var file = Path.Combine(dumpDir, dumpId);
-						File.WriteAllBytes(file, Payload);
+						File.WriteAllBytes(file, payload);
 						log.Debug("Dumped as {File}", file);
 					}
 

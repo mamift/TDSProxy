@@ -15,9 +15,9 @@ namespace TDSProxy.Authentication
 		}
 
 		public bool AllowConnection { get; set; }
-		public string DisplayUsername { get; set; }
-		public string ConnectToDatabase { get; set; }
-		public string ConnectAsUser { get; set; }
-		public string ConnectUsingPassword { get; set; }
+		public string? DisplayUsername { get; set; }
+		public string? ConnectToDatabase { get; set; }
+		public string? ConnectAsUser { get; set; }
+		public string? ConnectUsingPassword { get; set; }
 	}
 }

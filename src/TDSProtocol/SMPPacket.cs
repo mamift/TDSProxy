@@ -65,10 +65,10 @@ namespace TDSProtocol
 
 		public static SMPPacket ReadFromStream(Stream stream, bool readPacketType, SmpPacketType? packetType)
 		{
-			return ReadFromStreamAsync(stream, readPacketType, packetType).Result;
+			return ReadFromStreamAsync(stream, readPacketType, packetType).Result!;
 		}
 
-		public static async Task<SMPPacket> ReadFromStreamAsync(Stream stream,
+		public static async Task<SMPPacket?> ReadFromStreamAsync(Stream stream,
 		                                                        bool readPacketType,
 		                                                        SmpPacketType? packetType)
 		{
@@ -92,7 +92,7 @@ namespace TDSProtocol
 			}
 			else
 			{
-				header[0] = (byte)packetType.Value;
+				header[0] = (byte)packetType.GetValueOrDefault();
 				packetBytesRead = 1;
 			}
 

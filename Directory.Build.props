@@ -3,4 +3,15 @@
   <!-- Applies the shared version to every project under the repository, including the benchmark project that is not in the solution. -->
   <Import Project="$(MSBuildThisFileDirectory)Version.props" />
 
+  <!--
+    Nullable reference types and static null checking are on for every project, as requested in
+    GitHub issue #2. Individual projects must not set <Nullable>disable</Nullable>: port the code
+    instead, so the annotation cannot silently regress.
+  -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
 </Project>

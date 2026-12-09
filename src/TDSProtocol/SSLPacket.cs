@@ -69,7 +69,7 @@ namespace TDSProtocol
 			}
 		}
 
-		public static async Task<SSLPacket> ReadFromStreamAsync(Stream stream, bool readPacketType, SslPacketType? packetType = null)
+		public static async Task<SSLPacket?> ReadFromStreamAsync(Stream stream, bool readPacketType, SslPacketType? packetType = null)
 		{
 			if ((!readPacketType) && (!packetType.HasValue))
 				throw new ArgumentException("packetType must be specified if readPacketType is false.");
@@ -88,7 +88,7 @@ namespace TDSProtocol
 			}
 			else
 			{
-				header[0] = (byte)packetType.Value;
+				header[0] = (byte)packetType.GetValueOrDefault();
 				headerBytesRead = 1;
 			}
 			if (packetType.HasValue && (byte)packetType.Value != header[0])

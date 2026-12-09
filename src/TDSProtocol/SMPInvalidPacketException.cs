@@ -6,7 +6,7 @@ namespace TDSProtocol
 	{
 		public byte[] PacketData { get; }
 
-		public SMPInvalidPacketException(string message, byte[] packetData, int packetDataLength)
+		public SMPInvalidPacketException(string message, byte[]? packetData, int packetDataLength)
 			: base(message)
 		{
 			PacketData = new byte[packetDataLength];
@@ -14,6 +14,6 @@ namespace TDSProtocol
 				Buffer.BlockCopy(packetData, 0, PacketData, 0, packetDataLength);
 		}
 
-		public string PacketDataFormatted => PacketData.FormatAsHex();
+		public string PacketDataFormatted => PacketData.FormatAsHex()!;
 	}
 }
