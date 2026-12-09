@@ -1,0 +1,6 @@
+<Project>
+
+  <!-- Applies the shared version to every project under the repository, including the benchmark project that is not in the solution. -->
+  <Import Project="$(MSBuildThisFileDirectory)Version.props" />
+
+</Project>

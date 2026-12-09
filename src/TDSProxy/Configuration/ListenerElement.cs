@@ -113,6 +113,61 @@ namespace TDSProxy.Configuration
 			[UsedImplicitly] set => base["sslCertSubjectThumbprint"] = value;
 		}
 
+		/// <summary>
+		/// Raw configuration value for <see cref="ServerEncryption"/>. Kept as a string because
+		/// System.Configuration's enum conversion is case-sensitive, and the documented (and XSD)
+		/// spelling is lower case.
+		/// </summary>
+		[ConfigurationProperty("serverEncryption", IsRequired = false, DefaultValue = "optional")]
+		public string ServerEncryptionName
+		{
+			get => (string)base["serverEncryption"];
+			[UsedImplicitly] set => base["serverEncryption"] = value;
+		}
+
+		/// <summary>Typed form of <see cref="ServerEncryptionName"/>.</summary>
+		public ServerEncryptionMode ServerEncryption
+		{
+			get
+			{
+				var value = ServerEncryptionName;
+				if (string.IsNullOrEmpty(value))
+					return ServerEncryptionMode.Optional;
+
+				if (Enum.TryParse(value, true, out ServerEncryptionMode mode) &&
+				    Enum.IsDefined(typeof(ServerEncryptionMode), mode))
+					return mode;
+
+				throw new ConfigurationErrorsException(
+					$"Invalid serverEncryption value '{value}'; expected optional, mandatory or strict.");
+			}
+		}
+
+		[ConfigurationProperty("serverTrustCertificate", IsRequired = false, DefaultValue = false)]
+		public bool ServerTrustCertificate
+		{
+			get => (bool)base["serverTrustCertificate"];
+			[UsedImplicitly] set => base["serverTrustCertificate"] = value;
+		}
+
+		[ConfigurationProperty("serverHostNameInCertificate", IsRequired = false)]
+		public string ServerHostNameInCertificate
+		{
+			get => (string)base["serverHostNameInCertificate"];
+			[UsedImplicitly] set => base["serverHostNameInCertificate"] = value;
+		}
+
+		/// <summary>
+		/// When true, clients must open with a TLS ClientHello and negotiate the <c>tds/8.0</c> ALPN
+		/// protocol; TDS 7.x clients are dropped before PRELOGIN.
+		/// </summary>
+		[ConfigurationProperty("requireClientTds8", IsRequired = false, DefaultValue = false)]
+		public bool RequireClientTds8
+		{
+			get => (bool)base["requireClientTds8"];
+			[UsedImplicitly] set => base["requireClientTds8"] = value;
+		}
+
 		[ConfigurationProperty("authenticators", IsDefaultCollection = true, IsRequired = true)]
 		[ConfigurationCollection(typeof(AuthenticatorCollection))]
 		public AuthenticatorCollection Authenticators => (AuthenticatorCollection)base["authenticators"];

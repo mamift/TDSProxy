@@ -26,8 +26,36 @@ namespace TDSProxy
 		internal readonly X509Certificate Certificate;
 
 		public TDSListener(TDSProxyService service, ListenerElement configuration)
+			: this(service, configuration, null)
 		{
-			var insideAddresses = Dns.GetHostAddresses(configuration.ForwardToHost);
+		}
+
+		/// <summary>
+		/// Creates a listener that uses the supplied certificate instead of looking one up in a
+		/// certificate store. Intended for tests and for hosts that already own the certificate.
+		/// </summary>
+		internal TDSListener(TDSProxyService service, ListenerElement configuration, X509Certificate2 certificate)
+		{
+			ForwardToHost = configuration.ForwardToHost;
+			ServerEncryption = configuration.ServerEncryption;
+			ServerTrustCertificate = configuration.ServerTrustCertificate;
+			ServerHostNameInCertificate = configuration.ServerHostNameInCertificate;
+			RequireClientTds8 = configuration.RequireClientTds8;
+
+			IPAddress[] insideAddresses;
+			try
+			{
+				insideAddresses = Dns.GetHostAddresses(configuration.ForwardToHost);
+			}
+			catch (Exception e)
+			{
+				// NOTE: an unresolvable forwardToHost used to escape this constructor and take the whole
+				// process down; log it and skip just this listener, like every other failure below.
+				log.ErrorFormat("Unable to resolve forwardToHost=\"{0}\" for listener {1}", configuration.ForwardToHost, configuration.Name);
+				log.Error("DNS resolution failed", e);
+				_stopped = true;
+				return;
+			}
 			if (0 == insideAddresses.Length)
 			{
 				log.ErrorFormat("Unable to resolve forwardToHost=\"{0}\" for listener {1}", configuration.ForwardToHost, configuration.Name);
@@ -68,33 +96,33 @@ namespace TDSProxy
 				return;
 			}
 
-			try
+			if (certificate != null)
 			{
-				log.DebugFormat("Opening SSL certificate store {0}.{1}", configuration.SslCertStoreLocation, configuration.SslCertStoreName);
-				var store = new X509Store(configuration.SslCertStoreName, configuration.SslCertStoreLocation);
-				store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-				var matching = store.Certificates.Find(X509FindType.FindByThumbprint, configuration.SslCertSubjectThumbprint, false);
-				if (0 == matching.Count)
+				Certificate = certificate;
+			}
+			else
+			{
+				try
 				{
-					log.ErrorFormat(
-						"Failed to find SSL certification with thumbprint '{0}' in location {1}, store {2}.",
-						configuration.SslCertSubjectThumbprint,
-						configuration.SslCertStoreLocation,
-						configuration.SslCertStoreName);
+					Certificate = LoadCertificate(configuration);
+				}
+				catch (Exception e)
+				{
+					log.Error("Failed to load SSL certificate", e);
 					Dispose();
 					return;
 				}
-				Certificate = matching[0];
-			}
-			catch (Exception e)
-			{
-				log.Error("Failed to load SSL certificate", e);
-				Dispose();
-				return;
+
+				if (Certificate == null)
+				{
+					Dispose();
+					return;
+				}
 			}
 
 			_tcpListener = new TcpListener(bindToEP);
 			_tcpListener.Start();
+			LocalEndPoint = (IPEndPoint)_tcpListener.LocalEndpoint;
 			_tcpListener.BeginAcceptTcpClient(AcceptConnection, _tcpListener);
 
 			_service.AddListener(this);
@@ -120,8 +148,29 @@ namespace TDSProxy
 		// ReSharper disable once MemberCanBePrivate.Global
 		public IPEndPoint ForwardTo { get; }
 
+		/// <summary>The endpoint the listener actually bound to; useful when the configured port is 0.</summary>
+		internal IPEndPoint LocalEndPoint { get; }
+
+		/// <summary>The host name the listener was configured with, before DNS resolution.</summary>
+		internal string ForwardToHost { get; }
+
+		/// <summary>How the server leg is protected (see <see cref="Configuration.ServerEncryptionMode"/>).</summary>
+		internal Configuration.ServerEncryptionMode ServerEncryption { get; }
+
+		/// <summary>When true, the client leg only accepts TDS 8.0 strict clients.</summary>
+		internal bool RequireClientTds8 { get; }
+
+		/// <summary>When true, any server certificate is accepted; intended for self-signed servers only.</summary>
+		internal bool ServerTrustCertificate { get; }
+
+		/// <summary>Overrides the name to validate on the server certificate; defaults to <see cref="ForwardToHost"/>.</summary>
+		internal string ServerHostNameInCertificate { get; }
+
 		private void AcceptConnection(IAsyncResult result)
 		{
+			if (_stopped)
+				return;
+
 			try
 			{
 				// Get connection
@@ -142,14 +191,45 @@ namespace TDSProxy
 				// ReSharper disable once ObjectCreationAsStatement -- constructed object registers itself
 				new TDSConnection(_service, this, readClient, ForwardTo);
 			}
-			catch (ObjectDisposedException) { /* We're shutting down, ignore */ }
+			catch (ObjectDisposedException)
+			{
+				// We're shutting down, ignore.
+			}
 			catch (Exception e)
 			{
-				log.Fatal("Error in AcceptConnection.", e);
+				if (!_stopped)
+					log.Fatal("Error in AcceptConnection.", e);
 			}
 
-            // Listen for next connection -- Do this here so we accept new connections even if this attempt to accept failed.
-            _tcpListener.BeginAcceptTcpClient(AcceptConnection, _tcpListener);
+			// Listen for next connection -- Do this here so we accept new connections even if this attempt to accept failed.
+			if (_stopped)
+				return;
+
+			try
+			{
+				_tcpListener.BeginAcceptTcpClient(AcceptConnection, _tcpListener);
+			}
+			catch (ObjectDisposedException) { /* We're shutting down, ignore */ }
+			catch (InvalidOperationException) { /* The listener has already been stopped. */ }
+		}
+
+		private static X509Certificate2 LoadCertificate(ListenerElement configuration)
+		{
+			log.DebugFormat("Opening SSL certificate store {0}.{1}", configuration.SslCertStoreLocation, configuration.SslCertStoreName);
+			using var store = new X509Store(configuration.SslCertStoreName, configuration.SslCertStoreLocation);
+			store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+			var matching = store.Certificates.Find(X509FindType.FindByThumbprint, configuration.SslCertSubjectThumbprint, false);
+			if (0 == matching.Count)
+			{
+				log.ErrorFormat(
+					"Failed to find SSL certification with thumbprint '{0}' in location {1}, store {2}.",
+					configuration.SslCertSubjectThumbprint,
+					configuration.SslCertStoreLocation,
+					configuration.SslCertStoreName);
+				return null;
+			}
+
+			return matching[0];
 		}
 
 		public void Dispose()

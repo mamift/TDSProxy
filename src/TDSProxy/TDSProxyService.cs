@@ -2,12 +2,16 @@
 using System.Collections.Generic;
 using System.Configuration;
 using System.Linq;
-using System.Net;
-using System.ServiceProcess;
 
 namespace TDSProxy
 {
-	public sealed partial class TDSProxyService : ServiceBase
+	/// <summary>
+	/// The proxy engine: owns the listeners and knows how to start/stop/pause them.
+	/// NOTE: this used to derive from <see cref="System.ServiceProcess.ServiceBase"/>, which throws
+	/// <see cref="PlatformNotSupportedException"/> on anything other than Windows. The Windows service
+	/// host now lives in <see cref="TDSProxyWindowsService"/>; this class runs anywhere.
+	/// </summary>
+	public sealed class TDSProxyService : IDisposable
 	{
 		#region Log4Net
 		static readonly log4net.ILog log = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
@@ -16,7 +20,9 @@ namespace TDSProxy
 		public static bool VerboseLogging { get; private set; }
 		public static bool VerboseLoggingInWrapper { get; private set; }
 		public static bool SkipLoginProcessing { get; private set; }
-		public static bool AllowUnencryptedConnections { get; private set; }
+		// Internal setter so tests and benchmarks can exercise the plaintext client leg without
+		// loading a configuration file or passing service command-line arguments.
+		public static bool AllowUnencryptedConnections { get; internal set; }
 
 		private readonly HashSet<TDSListener> _listeners = new HashSet<TDSListener>();
 
@@ -42,19 +48,14 @@ namespace TDSProxy
 			}
 		}
 
-		public TDSProxyService()
-		{
-			InitializeComponent();
-		}
-
-		protected override void OnStart(string[] args) => Start(args);
-
 		public void Start(string[] args)
 		{
+			// NOTE: ServicePointManager.SecurityProtocol used to be logged here, but it is obsolete on
+			// modern .NET and no longer influences SslStream: TLS protocol versions are negotiated per
+			// connection (see the "Established ... session" log line in TDSConnection).
 			log.InfoFormat(
-				"\r\n-----------------\r\nService Starting on {0} with security protocol {1}.\r\n-----------------\r\n",
-				AppContext.TargetFrameworkName,
-				ServicePointManager.SecurityProtocol);
+				"\r\n-----------------\r\nService Starting on {0}.\r\n-----------------\r\n",
+				AppContext.TargetFrameworkName);
 
 			if (args.Any(a => string.Equals(a, "debug", StringComparison.OrdinalIgnoreCase)))
 			{
@@ -93,9 +94,7 @@ namespace TDSProxy
 			log.Info("TDSProxyService initialization complete.");
 		}
 
-		protected override void OnStop() => Stop();
-
-		public new void Stop()
+		public void Stop()
 		{
 			log.Info("Stopping TDSProxyService");
 			LogStats();
@@ -105,22 +104,24 @@ namespace TDSProxy
 			log.Info("\r\n----------------\r\nService stopped.\r\n----------------\r\n");
 		}
 
+		public void Dispose() => Stop();
+
 		public bool StopRequested => _stopRequested;
 
-		protected override void OnPause()
+		public void Pause()
 		{
 			StopListeners();
 			log.Info("Service paused.");
 		}
 
-		protected override void OnContinue()
+		public void Continue()
 		{
 			log.Info("Resuming service.");
 			RefreshConfiguration();
 			StartListeners();
 		}
 
-		protected override void OnCustomCommand(int command)
+		public void CustomCommand(int command)
 		{
 			if (_stopRequested)
 				return;

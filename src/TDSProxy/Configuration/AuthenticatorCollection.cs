@@ -21,6 +21,11 @@ namespace TDSProxy.Configuration
 			}
 		}
 
+		public void Add(AuthenticatorElement element)
+		{
+			BaseAdd(element);
+		}
+
 		protected override ConfigurationElement CreateNewElement() => new AuthenticatorElement();
 
 		protected override object GetElementKey(ConfigurationElement element) => ((AuthenticatorElement)element).Name;

@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    Single source of truth for the version stamped onto every project in the solution.
+    Directory.Build.props imports this file, so bump the version here and nowhere else.
+  -->
+  <PropertyGroup>
+    <Version>0.9.0</Version>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
+    <FileVersion>0.9.0.0</FileVersion>
+  </PropertyGroup>
+
+</Project>

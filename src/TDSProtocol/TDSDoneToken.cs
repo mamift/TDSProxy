@@ -15,7 +15,7 @@ namespace TDSProtocol
 		private const int LengthBeforeTDS72 = 8;
 		private const int LengthTDS72AndAfter = 12;
 
-		public int Length => TdsVersion >= 0x72000000 ? LengthTDS72AndAfter : LengthBeforeTDS72;
+		public int Length => TdsVersions.IsAtLeast72(TdsVersion) ? LengthTDS72AndAfter : LengthBeforeTDS72;
 
 		#region Status
 
@@ -85,7 +85,7 @@ namespace TDSProtocol
 		{
 			bw.Write((ushort)Status);
 			bw.Write(CurCmd);
-			if (TdsVersion >= 0x72000000)
+			if (TdsVersions.IsAtLeast72(TdsVersion))
 				bw.Write(DoneRowCount);
 			else
 				bw.Write((uint)DoneRowCount);
@@ -101,7 +101,7 @@ namespace TDSProtocol
 			{
 				_status = (StatusEnum)br.ReadUInt16();
 				_curCmd = br.ReadUInt16();
-				_doneRowCount = TdsVersion >= 0x72000000 ? br.ReadUInt64() : br.ReadUInt32();
+				_doneRowCount = TdsVersions.IsAtLeast72(TdsVersion) ? br.ReadUInt64() : br.ReadUInt32();
 				return Length;
 			}
 			catch (EndOfStreamException)

@@ -19,8 +19,12 @@ namespace TDSProtocol
 
 		private static readonly Dictionary<int, SslProtocols> ProtocolVersionNumbers = new Dictionary<int, SslProtocols>
 		{
+			// NOTE: Ssl2/Ssl3 are obsolete (and unusable for negotiation) on modern .NET, but this
+			// table only *classifies* the record layer version we see on the wire, so keep them.
+#pragma warning disable CS0618
 			{ 0x0200, SslProtocols.Ssl2 },
 			{ 0x0300, SslProtocols.Ssl3 },
+#pragma warning restore CS0618
 			{ 0x0301, SslProtocols.Tls },
 			{ 0x0302, SslProtocols.Tls11 },
 			{ 0x0303, SslProtocols.Tls12 }
