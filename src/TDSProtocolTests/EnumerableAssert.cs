@@ -6,22 +6,25 @@ namespace TDSProtocolTests
 {
 	public static class EnumerableAssert
 	{
-		public static void AreEqual<T>(IEnumerable<T> expected, IEnumerable<T> actual) where T : IComparable<T>
+		// The parameters are nullable because the two arguments are allowed to both be null, which the
+		// body treats as equal; that is the whole point of this helper.
+		public static void AreEqual<T>(IEnumerable<T>? expected, IEnumerable<T>? actual) where T : IComparable<T>
 		{
 			AreEqual(expected, actual, Comparer<T>.Default);
 		}
 
-		public static void AreEqual<T>(IEnumerable<T> expected, IEnumerable<T> actual, IComparer<T> comparer)
+		public static void AreEqual<T>(IEnumerable<T>? expected, IEnumerable<T>? actual, IComparer<T> comparer)
 		{
 			// Both null? That's equal!
 			if (expected is null && actual is null)
 				return;
 
-			// Both should be non-null, then
+			// Both should be non-null, then. Throwing (rather than Assert.Fail) gives the compiler the
+			// flow information that the enumerations below need, without null-forgiving operators.
 			if (expected is null)
-				Assert.Fail("Expected null, actual non-null");
+				throw new AssertFailedException("Expected null, actual non-null");
 			if (actual is null)
-				Assert.Fail("Expected non-null, actual null");
+				throw new AssertFailedException("Expected non-null, actual null");
 
 			// Iterator over each enumerable, comparing each element, until at least one iterator is exhausted
 			using (var expectedIterator = expected.GetEnumerator())

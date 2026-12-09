@@ -62,7 +62,7 @@ namespace TDSProtocol
 
 		protected abstract int ReadFromBinaryReader(BinaryReader br);
 
-		protected internal static TDSToken ReadFromBinaryReader(TDSTokenStreamMessage message, BinaryReader br, int initialOffset)
+		protected internal static TDSToken ReadFromBinaryReader(TDSTokenStreamMessage? message, BinaryReader br, int initialOffset)
 		{
 			var tokenId = (TDSTokenType)br.ReadByte();
 			try
@@ -88,7 +88,7 @@ namespace TDSProtocol
 		private static readonly Type[] ImplementationConstructorParameters =
 			{typeof(TDSTokenStreamMessage)};
 
-		private static Func<TDSTokenStreamMessage, TDSToken> MakeConstructor(Type t)
+		private static Func<TDSTokenStreamMessage?, TDSToken> MakeConstructor(Type t)
 		{
 			// Get the constructor that takes the owning message
 			var ci = t.GetConstructor(
@@ -101,10 +101,10 @@ namespace TDSProtocol
 
 			// NOTE: this used to be a Reflection.Emit DynamicMethod; plain ConstructorInfo.Invoke is both
 			// portable and plenty fast for the one call per token we make while parsing a message.
-			return message => (TDSToken)ci.Invoke(new object[] {message});
+			return message => (TDSToken)ci.Invoke(new object?[] {message});
 		}
 
-		private static readonly Dictionary<TDSTokenType, Func<TDSTokenStreamMessage, TDSToken>>
+		private static readonly Dictionary<TDSTokenType, Func<TDSTokenStreamMessage?, TDSToken>>
 			ConcreteTypeConstructors =
 				(
 					from cls in Assembly.GetExecutingAssembly().GetTypes()
@@ -113,7 +113,7 @@ namespace TDSProtocol
 				)
 				// A throwaway instance is only asked for its TokenId, which never touches Message,
 				// so the null is safe here even though real tokens always belong to a message.
-				.ToDictionary(t => MakeConstructor(t)(null!).TokenId, MakeConstructor);
+				.ToDictionary(t => MakeConstructor(t)(null).TokenId, MakeConstructor);
 
 		#endregion
 	}

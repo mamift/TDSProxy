@@ -11,19 +11,19 @@ Work happens on branch `feature/server-app`, on top of the merged `feature/moder
 
 ### log4net to Serilog
 
-- [ ] Add `Serilog` (core, `Serilog.Sinks.Console`, `Serilog.Sinks.File`, `Serilog.Settings.Configuration`) and drop `log4net` from `TDSProtocol`, `TDSProxy`, `TDSProxyTests` and `TDSProxyBenchmarks`.
-- [ ] Convert every `log4net.ILog` field to a Serilog `ILogger` obtained through `Log.ForContext<T>()`, keeping the existing logger-name semantics.
-- [ ] Map the old `*Format` calls onto message templates (`InfoFormat` to `Information` and so on) and flip `log.Error(message, exception)` to Serilog's `log.Error(exception, message)`.
-- [ ] Replace `log4net.config` with a `serilog` section in `appsettings.json` for the proxy, keeping the rolling daily file and console behaviour.
-- [ ] Rewrite `LogCapture` (tests) and `BenchmarkLogCapture` (benchmarks) as Serilog sinks that keep the same filtering assertions.
-- [ ] Keep the `logs/log-yyyy.MM.dd.log` file layout so existing operational notes stay valid, or document the change.
+- [x] Add `Serilog` (core, `Serilog.Sinks.Console`, `Serilog.Sinks.File`, `Serilog.Settings.Configuration`) and drop `log4net` from `TDSProtocol`, `TDSProxy`, `TDSProxyTests` and `TDSProxyBenchmarks`.
+- [x] Convert every `log4net.ILog` field to a Serilog `ILogger` obtained through `Log.ForContext<T>()`, keeping the existing logger-name semantics.
+- [x] Map the old `*Format` calls onto message templates (`InfoFormat` to `Information` and so on) and flip `log.Error(message, exception)` to Serilog's `log.Error(exception, message)`.
+- [x] Replace `log4net.config` with a `serilog` section in `appsettings.json` for the proxy, keeping the rolling daily file and console behaviour.
+- [x] Rewrite `LogCapture` (tests) and `BenchmarkLogCapture` (benchmarks) as Serilog sinks that keep the same filtering assertions.
+- [x] Keep the `logs/log-yyyy.MM.dd.log` file layout so existing operational notes stay valid, or document the change.
 
 ### JetBrains.Annotations and nullable reference types
 
-- [ ] Delete `src/TDSProtocol/JetBrains.Annotations.cs` and `src/TDSProxy.Authentication/JetBrains.Annotations.cs`, and drop the `JetBrains.Annotations` package reference.
-- [ ] Remove the `[NotNull]`/`[CanBeNull]`/`[PublicAPI]`/`[UsedImplicitly]`/`[ContractAnnotation]` attributes from the source and express the same contract with nullable reference type annotations.
-- [ ] Enable `<Nullable>enable</Nullable>` solution wide (from `Directory.Build.props`) and fix the resulting warnings so the build stays clean.
-- [ ] Note that `[UsedImplicitly]` on configuration setters and `[PublicAPI]` on the public protocol surface do not need replacements: the setters are exercised through `System.Configuration` reflection and the assemblies have no external contract beyond their public API.
+- [x] Delete `src/TDSProtocol/JetBrains.Annotations.cs` and `src/TDSProxy.Authentication/JetBrains.Annotations.cs`, and drop the `JetBrains.Annotations` package reference.
+- [x] Remove the `[NotNull]`/`[CanBeNull]`/`[PublicAPI]`/`[UsedImplicitly]`/`[ContractAnnotation]` attributes from the source and express the same contract with nullable reference type annotations.
+- [x] Enable `<Nullable>enable</Nullable>` solution wide (from `Directory.Build.props`) and fix the resulting warnings so the build stays clean.
+- [x] Note that `[UsedImplicitly]` on configuration setters and `[PublicAPI]` on the public protocol surface do not need replacements: the setters are exercised through `System.Configuration` reflection and the assemblies have no external contract beyond their public API.
 
 ## Issue #3 — a default server project
 
