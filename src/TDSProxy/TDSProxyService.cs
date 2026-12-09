@@ -51,7 +51,19 @@ namespace TDSProxy
 			}
 		}
 
-		public void Start(string[] args)
+		/// <summary>
+		/// Applies the command-line switches and starts the service. Listeners are read from the
+		/// <c>tdsProxy</c> section of the application configuration file.
+		/// </summary>
+		public void Start(string[] args) => Start(args, startConfiguredListeners: true);
+
+		/// <summary>
+		/// Starts the service. Pass <paramref name="startConfiguredListeners"/> as false when the host
+		/// owns the listeners -- for example a server that reads its targets from <c>appsettings.json</c>
+		/// and constructs the <see cref="TDSListener"/> instances itself rather than through
+		/// <c>ConfigurationManager</c>.
+		/// </summary>
+		public void Start(string[] args, bool startConfiguredListeners)
 		{
 			// NOTE: ServicePointManager.SecurityProtocol used to be logged here, but it is obsolete on
 			// modern .NET and no longer influences SslStream: TLS protocol versions are negotiated per
@@ -90,7 +102,20 @@ namespace TDSProxy
 
 			_stopRequested = false;
 
-			StartListeners();
+			if (startConfiguredListeners)
+			{
+				try
+				{
+					StartListeners();
+				}
+				catch (ConfigurationErrorsException e)
+				{
+					// A host that supplies its own listeners has no tdsProxy section; only fail when we
+					// were actually asked to start the configured ones.
+					log.Fatal(e, "Unable to start the listeners from the tdsProxy configuration section.");
+					throw;
+				}
+			}
 
 			log.Information("TDSProxyService initialization complete.");
 		}

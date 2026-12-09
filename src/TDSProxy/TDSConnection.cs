@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -73,6 +74,11 @@ namespace TDSProxy
 
 		StateEnum _state = StateEnum.PreLogin;
 
+		// Connection metadata for the open/close log lines: when the client arrived, whether it ever
+		// got past LOGIN7, and a monotonic stopwatch so the reported lifetime survives wall-clock jumps.
+		readonly DateTime _openedUtc = DateTime.UtcNow;
+		readonly Stopwatch _lifetime = Stopwatch.StartNew();
+
 		/// <summary>The stream carrying TDS to and from SQL Server; TLS when the server leg is encrypted.</summary>
 		private Stream InsideTdsStream => (Stream?)_insideSSL ?? _insideStream;
 
@@ -145,8 +151,10 @@ namespace TDSProxy
 		{
 			if (_state != StateEnum.Closed)
 			{
-				//Log this at Info level so we can see disconnects
-				log.Information("Closing connection from {OutsideEndpoint} that was forwarding to {InsideEndpoint}", _outsideEP, _insideEP);
+				//Log this at Info level so we can see disconnects. Pair the open line with the close line:
+				//same endpoints, plus the total time the client spent connected.
+				log.Information("Connection from {RemoteEndPoint} to {TargetName} closed after {LifetimeMs:F0} ms (was {FinalState}); it had been forwarding from {OutsideEndpoint} to {InsideEndpoint}",
+					_outsideEP, _listener.Name, _lifetime.Elapsed.TotalMilliseconds, _state, _outsideEP, _insideEP);
 				Interlocked.Decrement(ref ActiveConnectionCount);
 				_state = StateEnum.Closed;
 				_service.Stopping -=
@@ -975,6 +983,10 @@ namespace TDSProxy
 		private async Task Connected()
 		{
 			_state = StateEnum.Connected;
+
+			// One line per successfully authenticated client: metadata only, never credentials or queries.
+			log.Information("Connection from {RemoteEndPoint} to {TargetName} opened at {OpenedUtc:O} and logged in after {LoginMs:F0} ms (client TDS {ClientTdsVersion:X8}, server leg {ServerEncryption})",
+				_outsideEP, _listener.Name, _openedUtc, _lifetime.Elapsed.TotalMilliseconds, _clientTdsVersion, _listener.ServerEncryption);
 
 			await Task.WhenAll(ForwardOutsideToInside(), ForwardInsideToOutside());
 		}

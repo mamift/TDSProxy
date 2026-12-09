@@ -150,7 +150,7 @@ namespace TDSProxy.Configuration
 		}
 
 		[ConfigurationProperty("serverHostNameInCertificate", IsRequired = false)]
-		public string ServerHostNameInCertificate
+		public string? ServerHostNameInCertificate
 		{
 			get => (string)base["serverHostNameInCertificate"];
 			set => base["serverHostNameInCertificate"] = value;

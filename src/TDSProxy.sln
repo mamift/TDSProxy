@@ -17,6 +17,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TestConnection", "TestConne
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TDSProxyTests", "TDSProxyTests\TDSProxyTests.csproj", "{288A8455-4073-4FF1-99B5-44F8B6D3A8EE}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TDSProxy.Server", "TDSProxy.Server\TDSProxy.Server.csproj", "{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -111,6 +113,18 @@ Global
 		{288A8455-4073-4FF1-99B5-44F8B6D3A8EE}.Release|x64.Build.0 = Release|Any CPU
 		{288A8455-4073-4FF1-99B5-44F8B6D3A8EE}.Release|x86.ActiveCfg = Release|Any CPU
 		{288A8455-4073-4FF1-99B5-44F8B6D3A8EE}.Release|x86.Build.0 = Release|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Debug|x64.Build.0 = Debug|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Debug|x86.Build.0 = Debug|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Release|x64.ActiveCfg = Release|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Release|x64.Build.0 = Release|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Release|x86.ActiveCfg = Release|Any CPU
+		{B36F62DE-B267-4E05-BC1A-5BB9A4E22627}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

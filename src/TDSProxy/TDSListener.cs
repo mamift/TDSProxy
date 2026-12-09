@@ -13,7 +13,12 @@ using TDSProxy.Configuration;
 
 namespace TDSProxy
 {
-	class TDSListener : IDisposable
+	/// <summary>
+	/// Accepts client connections for one target and hands each to a <see cref="TDSConnection"/>. Public
+	/// so a host application (such as the bundled <c>TDSProxy.Server</c>) can build listeners from its own
+	/// configuration instead of the <c>tdsProxy</c> section of an application configuration file.
+	/// </summary>
+	public class TDSListener : IDisposable
 	{
 		static readonly ILogger log = Log.ForContext<TDSListener>();
 
@@ -25,6 +30,9 @@ namespace TDSProxy
 		// Null when construction bailed out early; every such path also sets _stopped, so the public
 		// surface either throws ObjectDisposedException or reports a null endpoint instead of using it.
 		internal readonly X509Certificate? Certificate;
+
+		/// <summary>The configured name of the target this listener forwards to.</summary>
+		public string Name { get; }
 
 		public TDSListener(TDSProxyService service, ListenerElement configuration)
 			: this(service, configuration, null)
@@ -38,6 +46,7 @@ namespace TDSProxy
 		internal TDSListener(TDSProxyService service, ListenerElement configuration, X509Certificate2? certificate)
 		{
 			_service = service;
+			Name = configuration.Name;
 			ForwardToHost = configuration.ForwardToHost;
 			ServerEncryption = configuration.ServerEncryption;
 			ServerTrustCertificate = configuration.ServerTrustCertificate;
@@ -142,7 +151,7 @@ namespace TDSProxy
 		public IPEndPoint? ForwardTo { get; }
 
 		/// <summary>The endpoint the listener actually bound to; useful when the configured port is 0.</summary>
-		internal IPEndPoint? LocalEndPoint { get; }
+		public IPEndPoint? LocalEndPoint { get; }
 
 		/// <summary>The host name the listener was configured with, before DNS resolution.</summary>
 		internal string ForwardToHost { get; }
