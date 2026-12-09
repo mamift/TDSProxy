@@ -1,58 +1,49 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using log4net;
-using log4net.Appender;
-using log4net.Core;
-using log4net.Layout;
-using log4net.Repository.Hierarchy;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace TDSProxyBenchmarks
 {
 	/// <summary>
-	/// Captures log4net messages while a benchmark connection is established. The host uses this to
+	/// Captures Serilog messages while a benchmark connection is established. The host uses this to
 	/// confirm that each scenario really took the client- and server-leg encryption paths it claims,
-	/// then removes the appender before the measured window so logging does not distort CPU numbers.
+	/// then removes the sink before the measured window so logging does not distort CPU numbers.
 	/// </summary>
 	internal sealed class BenchmarkLogCapture : IDisposable
 	{
-		private readonly Hierarchy _hierarchy;
-		private readonly Level _originalLevel;
-		private readonly CaptureAppender _appender = new CaptureAppender();
+		private readonly CaptureSink _sink = new CaptureSink();
+		private readonly Logger _capturingLogger;
+		private readonly ILogger _originalLogger;
 
 		public BenchmarkLogCapture()
 		{
-			_hierarchy = (Hierarchy)LogManager.GetRepository();
-			_originalLevel = _hierarchy.Root.Level;
-			_hierarchy.Root.Level = Level.Debug;
-			_appender.Layout = new PatternLayout("%message");
-			_hierarchy.Root.AddAppender(_appender);
+			_originalLogger = Log.Logger;
+			_capturingLogger = new LoggerConfiguration()
+				.MinimumLevel.Verbose()
+				.WriteTo.Sink(_sink)
+				.CreateLogger();
+
+			Log.Logger = _capturingLogger;
 		}
 
-		public IReadOnlyList<string> Messages
-		{
-			get
-			{
-				lock (_appender)
-					return _appender.Messages.ToArray();
-			}
-		}
+		public IReadOnlyList<string> Messages => _sink.Messages;
 
 		public void Dispose()
 		{
-			_hierarchy.Root.RemoveAppender(_appender);
-			_hierarchy.Root.Level = _originalLevel;
+			Log.Logger = _originalLogger;
+			_capturingLogger.Dispose();
 		}
 
-		private sealed class CaptureAppender : AppenderSkeleton
+		private sealed class CaptureSink : ILogEventSink
 		{
-			public List<string> Messages { get; } = new List<string>();
+			private readonly ConcurrentQueue<string> _messages = new ConcurrentQueue<string>();
 
-			protected override void Append(LoggingEvent loggingEvent)
-			{
-				var message = loggingEvent.MessageObject?.ToString() ?? loggingEvent.RenderedMessage ?? string.Empty;
-				lock (this)
-					Messages.Add(message);
-			}
+			public IReadOnlyList<string> Messages => _messages.ToArray();
+
+			public void Emit(LogEvent logEvent) => _messages.Enqueue(logEvent.RenderMessage());
 		}
 	}
 }

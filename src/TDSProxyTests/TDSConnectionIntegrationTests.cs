@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
-using log4net.Config;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SampleAuthenticator;
 using TDSProtocol;
@@ -28,14 +27,6 @@ namespace TDSProxyTests
 	{
 		private const ushort PacketSize = 4096;
 		private const string Tds80ApplicationProtocol = "tds/8.0";
-
-		[ClassInitialize]
-		public static void ClassInitialize(TestContext testContext)
-		{
-			var logConfig = new FileInfo(Path.Combine(AppContext.BaseDirectory, "log4net.config"));
-			if (logConfig.Exists)
-				XmlConfigurator.Configure(logConfig);
-		}
 
 		[TestMethod]
 		public async Task TestStrictClientStartsWithTlsAndSkipsPreloginHandshake()

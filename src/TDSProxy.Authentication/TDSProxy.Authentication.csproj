@@ -1,12 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <RootNamespace>TDSProxy.Authentication</RootNamespace>
     <AssemblyName>TDSProxy.Authentication</AssemblyName>
-    <Nullable>disable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings>
-    <LangVersion>latest</LangVersion>
     <Company>Tech Software LLC</Company>
     <Product>TDSProxy.Authentication</Product>
     <Title>TDSProxy.Authentication</Title>

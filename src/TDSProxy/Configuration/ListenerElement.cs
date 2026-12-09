@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Configuration;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
-using JetBrains.Annotations;
 
 namespace TDSProxy.Configuration
 {
@@ -59,7 +58,7 @@ namespace TDSProxy.Configuration
 		public string Name
 		{
 			get => (string)base["name"];
-			[UsedImplicitly] set => base["name"] = value;
+			set => base["name"] = value;
 		}
 
 		[ConfigurationProperty("bindToAddress", IsRequired = false)]
@@ -67,14 +66,14 @@ namespace TDSProxy.Configuration
 		public IPAddress BindToAddress
 		{
 			get => (IPAddress)base["bindToAddress"];
-			[UsedImplicitly] set => base["bindToAddress"] = value;
+			set => base["bindToAddress"] = value;
 		}
 
 		[ConfigurationProperty("listenOnPort", IsRequired = true)]
 		public ushort ListenOnPort
 		{
 			get => (ushort?)base["listenOnPort"] ?? 0;
-			[UsedImplicitly] set => base["listenOnPort"] = value;
+			set => base["listenOnPort"] = value;
 		}
 
 		[ConfigurationProperty("forwardToHost", IsRequired = true)]
@@ -82,35 +81,35 @@ namespace TDSProxy.Configuration
 		public string ForwardToHost
 		{
 			get => (string)base["forwardToHost"];
-			[UsedImplicitly] set => base["forwardToHost"] = value;
+			set => base["forwardToHost"] = value;
 		}
 
 		[ConfigurationProperty("forwardToPort", IsRequired = true)]
 		public ushort ForwardToPort
 		{
 			get => (ushort?)base["forwardToPort"] ?? 0;
-			[UsedImplicitly] set => base["forwardToPort"] = value;
+			set => base["forwardToPort"] = value;
 		}
 
 		[ConfigurationProperty("sslCertStoreName", IsRequired = true)]
 		public StoreName SslCertStoreName
 		{
 			get => (StoreName)base["sslCertStoreName"];
-			[UsedImplicitly] set => base["sslCertStoreName"] = value;
+			set => base["sslCertStoreName"] = value;
 		}
 
 		[ConfigurationProperty("sslCertStoreLocation", IsRequired = true)]
 		public StoreLocation SslCertStoreLocation
 		{
 			get => (StoreLocation)base["sslCertStoreLocation"];
-			[UsedImplicitly] set => base["sslCertStoreLocation"] = value;
+			set => base["sslCertStoreLocation"] = value;
 		}
 
 		[ConfigurationProperty("sslCertSubjectThumbprint", IsRequired = true)]
 		public string SslCertSubjectThumbprint
 		{
 			get => (string)base["sslCertSubjectThumbprint"];
-			[UsedImplicitly] set => base["sslCertSubjectThumbprint"] = value;
+			set => base["sslCertSubjectThumbprint"] = value;
 		}
 
 		/// <summary>
@@ -122,7 +121,7 @@ namespace TDSProxy.Configuration
 		public string ServerEncryptionName
 		{
 			get => (string)base["serverEncryption"];
-			[UsedImplicitly] set => base["serverEncryption"] = value;
+			set => base["serverEncryption"] = value;
 		}
 
 		/// <summary>Typed form of <see cref="ServerEncryptionName"/>.</summary>
@@ -147,14 +146,14 @@ namespace TDSProxy.Configuration
 		public bool ServerTrustCertificate
 		{
 			get => (bool)base["serverTrustCertificate"];
-			[UsedImplicitly] set => base["serverTrustCertificate"] = value;
+			set => base["serverTrustCertificate"] = value;
 		}
 
 		[ConfigurationProperty("serverHostNameInCertificate", IsRequired = false)]
 		public string ServerHostNameInCertificate
 		{
 			get => (string)base["serverHostNameInCertificate"];
-			[UsedImplicitly] set => base["serverHostNameInCertificate"] = value;
+			set => base["serverHostNameInCertificate"] = value;
 		}
 
 		/// <summary>
@@ -165,7 +164,7 @@ namespace TDSProxy.Configuration
 		public bool RequireClientTds8
 		{
 			get => (bool)base["requireClientTds8"];
-			[UsedImplicitly] set => base["requireClientTds8"] = value;
+			set => base["requireClientTds8"] = value;
 		}
 
 		[ConfigurationProperty("authenticators", IsDefaultCollection = true, IsRequired = true)]

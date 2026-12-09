@@ -6,11 +6,9 @@ using System.Net;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public abstract class TDSMessage
 	{
 		public abstract TDSMessageType MessageType { get; }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,7 +8,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
-using log4net.Config;
 using Microsoft.Data.SqlClient;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SampleAuthenticator;
@@ -43,10 +42,6 @@ namespace TDSProxyTests
 
 		public static async Task<SqlServerIntegrationHarness> StartAsync(string name, string image, bool forceEncryption = false)
 		{
-			var logConfig = new FileInfo(Path.Combine(AppContext.BaseDirectory, "log4net.config"));
-			if (logConfig.Exists)
-				XmlConfigurator.Configure(logConfig);
-
 			var certificate = TestCertificate.CreateServerCertificate();
 			MsSqlContainer sqlServer = null;
 			try

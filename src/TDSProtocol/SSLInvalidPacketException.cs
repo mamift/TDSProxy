@@ -1,9 +1,7 @@
 ﻿using System;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public class SSLInvalidPacketException : Exception
 	{
 		public byte[] PacketData { get; }

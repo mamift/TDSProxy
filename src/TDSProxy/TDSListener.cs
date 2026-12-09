@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
+using Serilog;
 using TDSProxy.Authentication;
 using TDSProxy.Configuration;
 
@@ -14,9 +15,7 @@ namespace TDSProxy
 {
 	class TDSListener : IDisposable
 	{
-		#region Log4Net
-		static readonly log4net.ILog log = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSListener>();
 
 		readonly TDSProxyService _service;
 		readonly TcpListener _tcpListener;
@@ -51,14 +50,14 @@ namespace TDSProxy
 			{
 				// NOTE: an unresolvable forwardToHost used to escape this constructor and take the whole
 				// process down; log it and skip just this listener, like every other failure below.
-				log.ErrorFormat("Unable to resolve forwardToHost=\"{0}\" for listener {1}", configuration.ForwardToHost, configuration.Name);
-				log.Error("DNS resolution failed", e);
+				log.Error("Unable to resolve forwardToHost=\"{ForwardToHost}\" for listener {Name}", configuration.ForwardToHost, configuration.Name);
+				log.Error(e, "DNS resolution failed");
 				_stopped = true;
 				return;
 			}
 			if (0 == insideAddresses.Length)
 			{
-				log.ErrorFormat("Unable to resolve forwardToHost=\"{0}\" for listener {1}", configuration.ForwardToHost, configuration.Name);
+				log.Error("Unable to resolve forwardToHost=\"{ForwardToHost}\" for listener {Name}", configuration.ForwardToHost, configuration.Name);
 				_stopped = true;
 				return;
 			}
@@ -82,16 +81,14 @@ namespace TDSProxy
 			}
 			catch (CompositionException ce)
 			{
-				log.Error(
-					"Failed to find an authenticator. Composition errors:\r\n\t" +
-					string.Join("\r\n\t", ce.Errors.Select(err => "Element: " + err.Element.DisplayName + ", Error: " + err.Description)),
-					ce);
+				log.Error(ce, "Failed to find an authenticator. Composition errors:\r\n\t" +
+					string.Join("\r\n\t", ce.Errors.Select(err => "Element: " + err.Element.DisplayName + ", Error: " + err.Description)));
 				Dispose();
 				return;
 			}
 			catch (Exception e)
 			{
-				log.Error("Failed to find an authenticator", e);
+				log.Error(e, "Failed to find an authenticator");
 				Dispose();
 				return;
 			}
@@ -108,7 +105,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error("Failed to load SSL certificate", e);
+					log.Error(e, "Failed to load SSL certificate");
 					Dispose();
 					return;
 				}
@@ -127,14 +124,7 @@ namespace TDSProxy
 
 			_service.AddListener(this);
 
-			log.InfoFormat(
-				"Listening on {0} and forwarding to {1} (SSL cert DN {2}; expires {5} serial {3}; authenticators {4})",
-				bindToEP,
-				ForwardTo,
-				Certificate.Subject,
-				Certificate.GetSerialNumberString(),
-				string.Join(", ", from a in Authenticators select a.GetType().FullName),
-				Certificate.GetExpirationDateString());
+			log.Information("Listening on {BindToEP} and forwarding to {ForwardTo} (SSL cert DN {Subject}; expires {Expires} serial {Serial}; authenticators {Authenticators})", bindToEP, ForwardTo, Certificate.Subject, Certificate.GetSerialNumberString(), string.Join(", ", from a in Authenticators select a.GetType().FullName), Certificate.GetExpirationDateString());
 		}
 
 		//public IAuthenticator Authenticator { get; private set; }
@@ -177,12 +167,12 @@ namespace TDSProxy
 				TcpClient readClient = ((TcpListener)result.AsyncState).EndAcceptTcpClient(result);
 
 				//Log as Info so we have the open (and the close elsewhere)
-				log.InfoFormat("Accepted connection from {0} on {1}, will forward to {2}", readClient.Client.RemoteEndPoint, readClient.Client.LocalEndPoint, ForwardTo);
+				log.Information("Accepted connection from {RemoteEndPoint} on {LocalEndPoint}, will forward to {ForwardTo}", readClient.Client.RemoteEndPoint, readClient.Client.LocalEndPoint, ForwardTo);
 
 				// Handle stop requested
 				if (_service?.StopRequested == true)
 				{
-					log.Info("Service was ending, closing connection and returning.");
+					log.Information("Service was ending, closing connection and returning.");
 					readClient.Close();
 					return;
 				}
@@ -198,7 +188,7 @@ namespace TDSProxy
 			catch (Exception e)
 			{
 				if (!_stopped)
-					log.Fatal("Error in AcceptConnection.", e);
+					log.Fatal(e, "Error in AcceptConnection.");
 			}
 
 			// Listen for next connection -- Do this here so we accept new connections even if this attempt to accept failed.
@@ -215,17 +205,13 @@ namespace TDSProxy
 
 		private static X509Certificate2 LoadCertificate(ListenerElement configuration)
 		{
-			log.DebugFormat("Opening SSL certificate store {0}.{1}", configuration.SslCertStoreLocation, configuration.SslCertStoreName);
+			log.Debug("Opening SSL certificate store {SslCertStoreLocation}.{SslCertStoreName}", configuration.SslCertStoreLocation, configuration.SslCertStoreName);
 			using var store = new X509Store(configuration.SslCertStoreName, configuration.SslCertStoreLocation);
 			store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
 			var matching = store.Certificates.Find(X509FindType.FindByThumbprint, configuration.SslCertSubjectThumbprint, false);
 			if (0 == matching.Count)
 			{
-				log.ErrorFormat(
-					"Failed to find SSL certification with thumbprint '{0}' in location {1}, store {2}.",
-					configuration.SslCertSubjectThumbprint,
-					configuration.SslCertStoreLocation,
-					configuration.SslCertStoreName);
+				log.Error("Failed to find SSL certification with thumbprint '{SslCertSubjectThumbprint}' in location {SslCertStoreLocation}, store {SslCertStoreName}.", configuration.SslCertSubjectThumbprint, configuration.SslCertStoreLocation, configuration.SslCertStoreName);
 				return null;
 			}
 

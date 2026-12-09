@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.ServiceProcess;
 using System.Threading;
+using Microsoft.Extensions.Configuration;
+using Serilog;
 
 namespace TDSProxy
 {
@@ -31,16 +33,20 @@ namespace TDSProxy
 		}
 
 		/// <summary>
-		/// log4net no longer reliably discovers the assembly level
-		/// <c>[XmlConfigurator(ConfigFileExtension = "log4net.config")]</c> attribute on modern .NET
-		/// (it derives the file name from Assembly.GetEntryAssembly().CodeBase, which is unsupported),
-		/// so configure it from the file that sits next to the binary instead.
+		/// Serilog is configured from the <c>serilog</c> section of the <c>appsettings.json</c> that sits
+		/// next to the binary, so operators can change levels and sinks without a rebuild. A missing file
+		/// leaves the process on Serilog's silent default logger rather than crashing it.
 		/// </summary>
 		private static void ConfigureLogging()
 		{
-			var configFile = Path.Combine(AppContext.BaseDirectory, "log4net.config");
-			if (File.Exists(configFile))
-				log4net.Config.XmlConfigurator.Configure(new FileInfo(configFile));
+			var configuration = new ConfigurationBuilder()
+				.SetBasePath(AppContext.BaseDirectory)
+				.AddJsonFile("appsettings.json", optional: true)
+				.Build();
+
+			Log.Logger = new LoggerConfiguration()
+				.ReadFrom.Configuration(configuration)
+				.CreateLogger();
 		}
 
 		/// <summary>

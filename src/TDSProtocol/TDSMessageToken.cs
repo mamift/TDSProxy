@@ -1,11 +1,9 @@
 ﻿using System;
 using System.IO;
 using System.Text;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public abstract class TDSMessageToken : TDSToken
 	{
 		protected TDSMessageToken(TDSTokenStreamMessage owningMessage) : base(owningMessage)

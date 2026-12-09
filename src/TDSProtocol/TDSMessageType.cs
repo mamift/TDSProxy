@@ -1,9 +1,7 @@
 ﻿using System;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public enum TDSMessageType : byte
 	{
 		SqlBatch = 1,

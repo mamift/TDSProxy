@@ -8,6 +8,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
+using Serilog;
 using TDSProtocol;
 using TDSProxy.Authentication;
 using TDSProxy.Configuration;
@@ -16,12 +17,7 @@ namespace TDSProxy
 {
 	class TDSConnection : IDisposable
 	{
-		#region Log4Net
-
-		private static readonly log4net.ILog log =
-			log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSConnection>();
 
 		// TODO: log (local and)? inside EP(s)
 
@@ -126,7 +122,7 @@ namespace TDSProxy
 		private void service_Stopping(object sender, EventArgs e)
 		{
 			if (VerboseLogging)
-				log.Debug("Closing connection to {0} due to service shutdown");
+				log.Debug("Closing connection to {OutsideEndpoint} due to service shutdown", _outsideEP);
 			Close();
 		}
 
@@ -141,7 +137,7 @@ namespace TDSProxy
 			if (_state != StateEnum.Closed)
 			{
 				//Log this at Info level so we can see disconnects
-				log.InfoFormat("Closing connection from {0} that was forwarding to {1}", _outsideEP, _insideEP);
+				log.Information("Closing connection from {OutsideEndpoint} that was forwarding to {InsideEndpoint}", _outsideEP, _insideEP);
 				Interlocked.Decrement(ref ActiveConnectionCount);
 				_state = StateEnum.Closed;
 				_service.Stopping -=
@@ -152,7 +148,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing inbound SSL stream for connection from {_outsideEP}", e);
+					log.Error("Error closing inbound SSL stream for connection from {OutsideEndpoint}", _outsideEP);
 				}
 
 				try
@@ -161,7 +157,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing inbound SSL adapter for connection from {_outsideEP}", e);
+					log.Error("Error closing inbound SSL adapter for connection from {OutsideEndpoint}", _outsideEP);
 				}
 
 				try
@@ -170,7 +166,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing inside stream for connection from {_outsideEP}", e);
+					log.Error("Error closing inside stream for connection from {OutsideEndpoint}", _outsideEP);
 				}
 
 				try
@@ -179,7 +175,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing outbound SSL stream for connection from {_outsideEP}", e);
+					log.Error("Error closing outbound SSL stream for connection from {OutsideEndpoint}", _outsideEP);
 				}
 
 				try
@@ -188,7 +184,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing SSL adapter for connection from {_outsideEP}", e);
+					log.Error("Error closing SSL adapter for connection from {OutsideEndpoint}", _outsideEP);
 				}
 
 				try
@@ -199,7 +195,7 @@ namespace TDSProxy
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error closing outside client for connection from {_outsideEP}", e);
+					log.Error("Error closing outside client for connection from {OutsideEndpoint}", _outsideEP);
 				}
 			}
 		}
@@ -214,7 +210,7 @@ namespace TDSProxy
 				var preLoginFromClient = await ReadPreLoginFromClient().ConfigureAwait(false);
 				if (null == preLoginFromClient)
 					return;
-				log.DebugFormat("Received PreLogin message from {0}, will forward to {1}", _outsideEP, _insideEP);
+				log.Debug("Received PreLogin message from {OutsideEndpoint}, will forward to {InsideEndpoint}", _outsideEP, _insideEP);
 
 				// A strict server leg has to be encrypted before the first TDS message goes out; the
 				// mandatory leg starts its TLS handshake after the PRELOGIN response, further below.
@@ -226,15 +222,11 @@ namespace TDSProxy
 				var preLoginResponse = await ReadPreLoginResponseFromServer().ConfigureAwait(false);
 				if (null == preLoginResponse)
 				{
-					log.WarnFormat("Bad response from prelogin for {0} from {1}.\r\n{2}\r\n{3}",
-					               _outsideEP,
-					               _insideEP,
-					               preLoginFromClient.DumpReceivedPayload(),
-					               preLoginFromClient.DumpPayload());
+					log.Warning("Bad response from prelogin for {OutsideEndpoint} from {InsideEndpoint}.\r\n{ReceivedPayload}\r\n{Payload}", _outsideEP, _insideEP, preLoginFromClient.DumpReceivedPayload(), preLoginFromClient.DumpPayload());
 					return;
 				}
 
-				log.DebugFormat("Received PreLogin response for {0} from {1}", _outsideEP, _insideEP);
+				log.Debug("Received PreLogin response for {OutsideEndpoint} from {InsideEndpoint}", _outsideEP, _insideEP);
 
 				await ProcessAndForwardPreLoginResponse(preLoginResponse).ConfigureAwait(false);
 
@@ -251,7 +243,7 @@ namespace TDSProxy
 				await Task.WhenAll(clientHandshake, serverHandshake).ConfigureAwait(false);
 				if (!clientHandshake.Result || !serverHandshake.Result)
 				{
-					log.DebugFormat("TLS handshake failed for {0}; dropping connection", _outsideEP);
+					log.Debug("TLS handshake failed for {OutsideEndpoint}; dropping connection", _outsideEP);
 					return;
 				}
 
@@ -261,23 +253,16 @@ namespace TDSProxy
 
 					// NOTE: HashAlgorithm/HashStrength/CipherAlgorithm/CipherStrength on SslStream are
 					// obsolete on modern .NET; the negotiated cipher suite describes the whole combination.
-					log.DebugFormat(
-						"Established {0} session using cipher suite {1} with {2}",
-						_outsideSSL.SslProtocol,
-						_outsideSSL.NegotiatedCipherSuite,
-						_outsideEP);
+					log.Debug("Established {SslProtocol} session using cipher suite {NegotiatedCipherSuite} with {OutsideEndpoint}", _outsideSSL.SslProtocol, _outsideSSL.NegotiatedCipherSuite, _outsideEP);
 
 					var login7 = await ReadLogin7FromClient().ConfigureAwait(false);
 					if (null == login7)
 						return;
-					log.DebugFormat("Received Login7 message from {0} with user '{1}' and database '{2}'",
-					                _outsideEP,
-					                login7.UserName,
-					                login7.Database);
+					log.Debug("Received Login7 message from {OutsideEndpoint} with user '{UserName}' and database '{Database}'", _outsideEP, login7.UserName, login7.Database);
 
 					if (string.Equals(login7.UserName, "sa", StringComparison.OrdinalIgnoreCase))
 					{
-						log.InfoFormat("Quick exit on 'sa' attempt. Login denied for remote client {0}.", _outsideEP);
+						log.Information("Quick exit on 'sa' attempt. Login denied for remote client {OutsideEndpoint}.", _outsideEP);
 						return;
 					}
 
@@ -294,22 +279,12 @@ namespace TDSProxy
 					bool authOk = null != authResult && authResult.AllowConnection;
 					if (!authOk)
 					{
-						log.InfoFormat("Authentication failed for user '{0}', database '{1}' for remote client {2}",
-						               login7.UserName,
-						               login7.Database,
-						               _outsideEP);
+						log.Information("Authentication failed for user '{UserName}', database '{Database}' for remote client {OutsideEndpoint}", login7.UserName, login7.Database, _outsideEP);
 						await SendLogin7DeniedResponse("Username or password incorrect.").ConfigureAwait(false);
 						return;
 					}
 
-					log.InfoFormat(
-						"Authentication successful for user '{0}', database '{1}' for remote client {2}; connecting to {3}, db '{4}' as user '{5}'",
-						login7.UserName,
-						login7.Database,
-						_outsideEP,
-						_insideEP,
-						authResult.ConnectToDatabase,
-						authResult.ConnectAsUser);
+					log.Information("Authentication successful for user '{UserName}', database '{Database}' for remote client {OutsideEndpoint}; connecting to {InsideEndpoint}, db '{ConnectToDatabase}' as user '{ConnectAsUser}'", login7.UserName, login7.Database, _outsideEP, _insideEP, authResult.ConnectToDatabase, authResult.ConnectAsUser);
 
 					await ProcessAndForwardLogin7(login7, authResult).ConfigureAwait(false);
 					if (!await ReadAndProcessLogin7Response().ConfigureAwait(false))
@@ -323,22 +298,18 @@ namespace TDSProxy
 					if (null == login7)
 						return;
 
-					log.DebugFormat("Received SSL-encrypted Login7 message from {0}, forwarding unencrypted to {1}",
-					                _outsideEP,
-					                _insideEP);
+					log.Debug("Received SSL-encrypted Login7 message from {OutsideEndpoint}, forwarding unencrypted to {InsideEndpoint}", _outsideEP, _insideEP);
 
 					await login7.WriteAsPacketsAsync(InsideTdsStream, _packetLength, _spid);
 				}
 
-				log.DebugFormat("Connection with {0} forwarding to {1} without further interpretation",
-				                _outsideEP,
-				                _insideEP);
+				log.Debug("Connection with {OutsideEndpoint} forwarding to {InsideEndpoint} without further interpretation", _outsideEP, _insideEP);
 
 				await Connected().ConfigureAwait(false);
 			}
 			catch (Exception e)
 			{
-				log.Error($"Error processing connection for client {_outsideEP}, server {_insideEP}", e);
+				log.Error("Error processing connection for client {OutsideEndpoint}, server {InsideEndpoint}", _outsideEP, _insideEP);
 			}
 			finally
 			{
@@ -365,25 +336,20 @@ namespace TDSProxy
 					var firstByte = await PeekFirstClientByteAsync(cts.Token).ConfigureAwait(false);
 					if (firstByte < 0)
 					{
-						log.DebugFormat("Client {0} closed the connection before sending any data", _outsideEP);
+						log.Debug("Client {OutsideEndpoint} closed the connection before sending any data", _outsideEP);
 						return false;
 					}
 
 					if (_listener.RequireClientTds8 && firstByte != 0x16)
 					{
-						log.WarnFormat(
-							"Client {0} did not open with a TLS ClientHello; requireClientTds8 is set, dropping connection",
-							_outsideEP);
+						log.Warning("Client {OutsideEndpoint} did not open with a TLS ClientHello; requireClientTds8 is set, dropping connection", _outsideEP);
 						return false;
 					}
 
 					if (firstByte == 0x16)
 					{
 						_isStrictClient = true;
-						log.DebugFormat(
-							"Client {0} opened with a TLS ClientHello; using TDS 8.0 strict handshake (ALPN {1})",
-							_outsideEP,
-							Tds80ApplicationProtocol);
+						log.Debug("Client {OutsideEndpoint} opened with a TLS ClientHello; using TDS 8.0 strict handshake (ALPN {ApplicationProtocol})", _outsideEP, Tds80ApplicationProtocol);
 						return await StartStrictTlsHandshakeAsync(cts.Token).ConfigureAwait(false);
 					}
 
@@ -399,7 +365,7 @@ namespace TDSProxy
 			}
 			catch (Exception e)
 			{
-				log.Debug($"Error starting handshake for client {_outsideEP}", e);
+				log.Debug("Error starting handshake for client {OutsideEndpoint}", _outsideEP);
 				return false;
 			}
 		}
@@ -423,7 +389,7 @@ namespace TDSProxy
 		/// </summary>
 		private async Task<bool> StartTunnelledClientTlsHandshakeAsync()
 		{
-			log.DebugFormat("Starting SSL handshake with {0}", _outsideEP);
+			log.Debug("Starting SSL handshake with {OutsideEndpoint}", _outsideEP);
 			_state = StateEnum.SslHandshake;
 			_outsideAdapter.Wrapping = true;
 			// TDS 7.x clients only tunnel the handshake records. ODBC 18.7 sends its Finished and all later
@@ -441,7 +407,7 @@ namespace TDSProxy
 			}
 			catch (Exception e)
 			{
-				log.Error("Failed to complete SSL handshake with " + _outsideEP, e);
+				log.Error(e, "Failed to complete SSL handshake with " + _outsideEP);
 				return false;
 			}
 			finally
@@ -472,7 +438,7 @@ namespace TDSProxy
 		/// </summary>
 		private async Task<bool> StartTunnelledServerTlsHandshakeAsync()
 		{
-			log.DebugFormat("Starting SSL handshake with {0}", _insideEP);
+			log.Debug("Starting SSL handshake with {InsideEndpoint}", _insideEP);
 			_insideAdapter = new TdsTlsPacketStream(_insideStream,
 			                                        TDSMessageType.PreLogin,
 			                                        _packetLength,
@@ -515,23 +481,14 @@ namespace TDSProxy
 			}
 			catch (Exception e)
 			{
-				log.Error($"Failed to complete TDS {(strict ? "8.0 strict" : "7.x")} TLS handshake with server {_insideEP}",
-				          e);
+				log.Error("Failed to complete TDS {TdsVersion} TLS handshake with server {InsideEndpoint}", strict ? "8.0 strict" : "7.x", _insideEP);
 				return false;
 			}
 
 			if (strict && sslStream.NegotiatedApplicationProtocol == default)
-				log.WarnFormat("Server {0} completed the TDS 8.0 TLS handshake without negotiating the {1} ALPN protocol",
-				               _insideEP,
-				               Tds80ApplicationProtocol);
+				log.Warning("Server {InsideEndpoint} completed the TDS 8.0 TLS handshake without negotiating the {ApplicationProtocol} ALPN protocol", _insideEP, Tds80ApplicationProtocol);
 
-			log.DebugFormat(
-				"Established {0} TLS session with server {1} using {2}, cipher suite {3}, ALPN '{4}'",
-				strict ? "TDS 8.0 strict" : "TDS 7.x",
-				_insideEP,
-				sslStream.SslProtocol,
-				sslStream.NegotiatedCipherSuite,
-				sslStream.NegotiatedApplicationProtocol);
+			log.Debug("Established {TdsVersion} TLS session with server {InsideEndpoint} using {SslProtocol}, cipher suite {NegotiatedCipherSuite}, ALPN '{NegotiatedApplicationProtocol}'", strict ? "TDS 8.0 strict" : "TDS 7.x", _insideEP, sslStream.SslProtocol, sslStream.NegotiatedCipherSuite, sslStream.NegotiatedApplicationProtocol);
 			return true;
 		}
 
@@ -559,7 +516,7 @@ namespace TDSProxy
 			}
 			catch (Exception e)
 			{
-				log.Error("Failed to complete TDS 8.0 strict TLS handshake with " + _outsideEP, e);
+				log.Error(e, "Failed to complete TDS 8.0 strict TLS handshake with " + _outsideEP);
 				return false;
 			}
 
@@ -567,24 +524,14 @@ namespace TDSProxy
 			{
 				if (_listener.RequireClientTds8)
 				{
-					log.WarnFormat(
-						"Client {0} completed the TLS handshake without the {1} ALPN protocol; requireClientTds8 is set, dropping connection",
-						_outsideEP,
-						Tds80ApplicationProtocol);
+					log.Warning("Client {OutsideEndpoint} completed the TLS handshake without the {ApplicationProtocol} ALPN protocol; requireClientTds8 is set, dropping connection", _outsideEP, Tds80ApplicationProtocol);
 					return false;
 				}
 
-				log.WarnFormat("Client {0} completed the TDS 8.0 TLS handshake without announcing the {1} ALPN protocol",
-				               _outsideEP,
-				               Tds80ApplicationProtocol);
+				log.Warning("Client {OutsideEndpoint} completed the TDS 8.0 TLS handshake without announcing the {ApplicationProtocol} ALPN protocol", _outsideEP, Tds80ApplicationProtocol);
 			}
 
-			log.DebugFormat(
-				"Established TDS 8.0 strict TLS session with {0} using {1}, cipher suite {2}, ALPN '{3}'",
-				_outsideEP,
-				_outsideSSL.SslProtocol,
-				_outsideSSL.NegotiatedCipherSuite,
-				_outsideSSL.NegotiatedApplicationProtocol);
+			log.Debug("Established TDS 8.0 strict TLS session with {OutsideEndpoint} using {SslProtocol}, cipher suite {NegotiatedCipherSuite}, ALPN '{NegotiatedApplicationProtocol}'", _outsideEP, _outsideSSL.SslProtocol, _outsideSSL.NegotiatedCipherSuite, _outsideSSL.NegotiatedApplicationProtocol);
 
 			// Back to the normal flow: PRELOGIN comes next, but from inside TLS.
 			_state = StateEnum.PreLogin;
@@ -615,9 +562,7 @@ namespace TDSProxy
 					var preLogin = message as TDSPreLoginMessage;
 					if (null == preLogin)
 					{
-						log.DebugFormat("Client {0} sent a {1} message when expecting a PreLogin message",
-							_outsideEP,
-							message.MessageType);
+						log.Debug("Client {OutsideEndpoint} sent a {MessageType} message when expecting a PreLogin message", _outsideEP, message.MessageType);
 						return null;
 					}
 
@@ -625,22 +570,17 @@ namespace TDSProxy
 					{
 						if (!_isStrictClient)
 						{
-							log.DebugFormat("Client {0} sent a PreLogin message without the Encryption setting",
-								_outsideEP);
+							log.Debug("Client {OutsideEndpoint} sent a PreLogin message without the Encryption setting", _outsideEP);
 							return null;
 						}
 
-						log.DebugFormat(
-							"Client {0} sent a strict PreLogin message without the Encryption setting; continuing, the option is ignored in strict mode",
-							_outsideEP);
+						log.Debug("Client {OutsideEndpoint} sent a strict PreLogin message without the Encryption setting; continuing, the option is ignored in strict mode", _outsideEP);
 					}
 
 					if (!_isStrictClient &&
 					    preLogin.Encryption == TDSPreLoginMessage.EncryptionEnum.NotSupported)
 					{
-						log.DebugFormat(
-							"Client {0} does not support encryption; responding that encryption is required prior to dropping connection",
-							_outsideEP);
+						log.Debug("Client {OutsideEndpoint} does not support encryption; responding that encryption is required prior to dropping connection", _outsideEP);
 						preLogin.Encryption = TDSPreLoginMessage.EncryptionEnum.Required;
 						// ReSharper disable once MethodSupportsCancellation -- see comment above using block
 						await preLogin.WriteAsPacketsAsync(clientStream, _packetLength, _spid).ConfigureAwait(false);
@@ -652,39 +592,37 @@ namespace TDSProxy
 			}
 			catch (EndOfStreamException)
 			{
-				log.DebugFormat("Client {0} closed the connection before sending any data", _outsideEP);
+				log.Debug("Client {OutsideEndpoint} closed the connection before sending any data", _outsideEP);
 			}
 			catch (IOException)
 			{
-				log.DebugFormat(
-					"IOException reading initial packets from {0}, this is typical for scanners, ignore it.",
-					_outsideEP);
+				log.Debug("IOException reading initial packets from {OutsideEndpoint}, this is typical for scanners, ignore it.", _outsideEP);
 			}
 			catch (TDSInvalidPacketException ipe)
 			{
-				log.Debug($"Client {_outsideEP} sent invalid TDS data", ipe);
+				log.Debug("Client {OutsideEndpoint} sent invalid TDS data", _outsideEP);
 			}
 			catch (TDSInvalidMessageException ime)
 			{
-				log.Debug($"Client {_outsideEP} sent invalid TDS message within valid TDS packets", ime);
+				log.Debug("Client {OutsideEndpoint} sent invalid TDS message within valid TDS packets", _outsideEP);
 			}
 			catch (ObjectDisposedException) when (_state == StateEnum.Closed || cts.IsCancellationRequested)
 			{
 				if (cts.IsCancellationRequested)
-					log.DebugFormat("Client {0} never told us anything. Is he mute?", _outsideEP);
+					log.Debug("Client {OutsideEndpoint} never told us anything. Is he mute?", _outsideEP);
 
 				// Normal, ignore it.
 			}
 			catch (ProtocolViolationException ex)
 			{
-				log.DebugFormat("Received a protocol violation processing {0}. Message {1}", _outsideEP, ex.Message);
+				log.Debug("Received a protocol violation processing {OutsideEndpoint}. Message {Message}", _outsideEP, ex.Message);
 			}
 			catch (Exception e)
 			{
 				//Most "errors" are logged as Debug since we don't care about them from a 
 				//	long term view. But we should have most caught above, so log what's left
 				//	as Error so we can see it easier.
-				log.Error($"Error reading PreLogin from client {_outsideEP}", e);
+				log.Error("Error reading PreLogin from client {OutsideEndpoint}", _outsideEP);
 			}
 
 			return null;
@@ -712,7 +650,7 @@ namespace TDSProxy
 			preLoginMessage.Encryption = _listener.ServerEncryption == ServerEncryptionMode.Mandatory
 				                             ? TDSPreLoginMessage.EncryptionEnum.On
 				                             : TDSPreLoginMessage.EncryptionEnum.NotSupported;
-			log.DebugFormat("Forwarding PreLogin request from {0} to {1}", _outsideEP, _insideEP);
+			log.Debug("Forwarding PreLogin request from {OutsideEndpoint} to {InsideEndpoint}", _outsideEP, _insideEP);
 			await preLoginMessage.WriteAsPacketsAsync(InsideTdsStream, _packetLength, _spid).ConfigureAwait(false);
 		}
 
@@ -727,9 +665,7 @@ namespace TDSProxy
 				var firstPacketType = firstPacket.PacketType;
 				if (firstPacketType != TDSMessageType.TabularResult)
 				{
-					log.ErrorFormat("Server {0} responded with a {1} message when expecting a PreLogin response",
-					                _insideEP,
-					                firstPacketType);
+					log.Error("Server {InsideEndpoint} responded with a {FirstPacketType} message when expecting a PreLogin response", _insideEP, firstPacketType);
 					return null;
 				}
 
@@ -737,10 +673,7 @@ namespace TDSProxy
 					(TDSPreLoginMessage)TDSMessage.FromPackets(packetList, TDSMessageType.PreLogin);
 				if (!preLoginResponse.Version.HasValue)
 				{
-					log.ErrorFormat(
-						"Server {0}'s PreLogin response lacked required VersionInfo element; dropping connection to {1}",
-						_insideEP,
-						_outsideEP);
+					log.Error("Server {InsideEndpoint}'s PreLogin response lacked required VersionInfo element; dropping connection to {OutsideEndpoint}", _insideEP, _outsideEP);
 					return null;
 				}
 
@@ -749,35 +682,25 @@ namespace TDSProxy
 				{
 					case ServerEncryptionMode.Strict:
 						// TDS 8.0 ignores the PRELOGIN ENCRYPTION option: the TLS session already protects the leg.
-						log.DebugFormat("Server {0} answered PRELOGIN ENCRYPTION = {1} over strict TLS; ignoring it",
-						                _insideEP,
-						                preLoginResponse.Encryption);
+						log.Debug("Server {InsideEndpoint} answered PRELOGIN ENCRYPTION = {Encryption} over strict TLS; ignoring it", _insideEP, preLoginResponse.Encryption);
 						break;
 					case ServerEncryptionMode.Mandatory:
 						if (preLoginResponse.Encryption != TDSPreLoginMessage.EncryptionEnum.On &&
 						    preLoginResponse.Encryption != TDSPreLoginMessage.EncryptionEnum.Required)
 						{
-							log.ErrorFormat(
-								"Server {0} refused encryption (PRELOGIN ENCRYPTION = {1}) but serverEncryption is mandatory; dropping connection to {2}",
-								_insideEP,
-								preLoginResponse.Encryption,
-								_outsideEP);
+							log.Error("Server {InsideEndpoint} refused encryption (PRELOGIN ENCRYPTION = {Encryption}) but serverEncryption is mandatory; dropping connection to {OutsideEndpoint}", _insideEP, preLoginResponse.Encryption, _outsideEP);
 							return null;
 						}
 
 						// On (0x01) means the server honoured our request; Required (0x03) means Force
 						// Encryption = Yes forced it to demand TLS even if the PRELOGIN request had asked
 						// for none. Both are satisfied by the tunnelled handshake below.
-						log.DebugFormat("Server {0} accepted mandatory encryption with PRELOGIN ENCRYPTION = {1}",
-						                _insideEP,
-						                preLoginResponse.Encryption);
+						log.Debug("Server {InsideEndpoint} accepted mandatory encryption with PRELOGIN ENCRYPTION = {Encryption}", _insideEP, preLoginResponse.Encryption);
 						break;
 					default:
 						if (preLoginResponse.Encryption == TDSPreLoginMessage.EncryptionEnum.Required)
 						{
-							log.ErrorFormat("Server {0} requires encryption; dropping connection to {1}",
-							                _insideEP,
-							                _outsideEP);
+							log.Error("Server {InsideEndpoint} requires encryption; dropping connection to {OutsideEndpoint}", _insideEP, _outsideEP);
 							return null;
 						}
 
@@ -788,22 +711,19 @@ namespace TDSProxy
 			}
 			catch (EndOfStreamException)
 			{
-				log.InfoFormat("Server {0} closed the connection before sending any data back for {1}",
-				               _insideEP,
-				               _outsideEP);
+				log.Information("Server {InsideEndpoint} closed the connection before sending any data back for {OutsideEndpoint}", _insideEP, _outsideEP);
 			}
 			catch (TDSInvalidPacketException ipe)
 			{
-				log.Error($"Server {_insideEP} sent invalid TDS data for {_outsideEP}", ipe);
+				log.Error("Server {InsideEndpoint} sent invalid TDS data for {OutsideEndpoint}", _insideEP, _outsideEP);
 			}
 			catch (TDSInvalidMessageException ime)
 			{
-				log.Error($"Server {_insideEP} sent invalid TDS message within valid TDS packets for {_outsideEP}",
-				          ime);
+				log.Error("Server {InsideEndpoint} sent invalid TDS message within valid TDS packets for {OutsideEndpoint}", _insideEP, _outsideEP);
 			}
 			catch (Exception e)
 			{
-				log.Error($"Error reading PreLogin response from server {_insideEP} for client {_outsideEP}", e);
+				log.Error("Error reading PreLogin response from server {InsideEndpoint} for client {OutsideEndpoint}", _insideEP, _outsideEP);
 			}
 
 			return null;
@@ -813,10 +733,7 @@ namespace TDSProxy
 		{
 			// Set encryption flag to the appropriate value to turn encryption on given the flag in the initial PreLogin request
 			preLoginResponse.Encryption = _encryptionSettingForClient;
-			log.DebugFormat("Forwarding PreLogin response from {0} to {1} with Encryption = {2}",
-			                _insideEP,
-			                _outsideEP,
-			                preLoginResponse.Encryption);
+			log.Debug("Forwarding PreLogin response from {InsideEndpoint} to {OutsideEndpoint} with Encryption = {Encryption}", _insideEP, _outsideEP, preLoginResponse.Encryption);
 
 			// For strict clients the response has to travel inside the already established TLS session; for
 			// TDS 7.x clients it goes out in the clear, because their TLS handshake has not happened yet.
@@ -838,9 +755,7 @@ namespace TDSProxy
 				var message = TDSMessage.FromPackets(packetList);
 				if (!(message is TDSLogin7Message login7))
 				{
-					log.ErrorFormat("Client {0} sent a {1} message when expecting a Login7 message",
-					                _outsideEP,
-					                message.MessageType);
+					log.Error("Client {OutsideEndpoint} sent a {MessageType} message when expecting a Login7 message", _outsideEP, message.MessageType);
 					return null;
 				}
 
@@ -853,23 +768,21 @@ namespace TDSProxy
 				                      .UserInstance) !=
 				     0))
 				{
-					log.InfoFormat("Client {0} requested a user instance; denying login & dropping connection",
-					               _outsideEP);
+					log.Information("Client {OutsideEndpoint} requested a user instance; denying login & dropping connection", _outsideEP);
 					await SendLogin7DeniedResponse("User instances not permitted.").ConfigureAwait(false);
 					return null;
 				}
 
 				if ((login7.OptionFlags2 & TDSLogin7Message.OptionFlags2Enum.IntegratedSecurity) != 0)
 				{
-					log.InfoFormat("Client {0} requested integrated security; denying login & dropping connection",
-					               _outsideEP);
+					log.Information("Client {OutsideEndpoint} requested integrated security; denying login & dropping connection", _outsideEP);
 					await SendLogin7DeniedResponse("Integrated Security not supported.").ConfigureAwait(false);
 					return null;
 				}
 
 				if (null != login7.SSPI && 0 != login7.SSPI.Length)
 				{
-					log.InfoFormat("Client {0} requested SSPI; denying login & dropping connection", _outsideEP);
+					log.Information("Client {OutsideEndpoint} requested SSPI; denying login & dropping connection", _outsideEP);
 					await SendLogin7DeniedResponse("SSPI is not supported.").ConfigureAwait(false);
 					return null;
 				}
@@ -877,8 +790,7 @@ namespace TDSProxy
 				if (null != login7.FeatureExt &&
 				    login7.FeatureExt.Any(fe => fe.FeatureId == TDSLogin7Message.FeatureId.FedAuth))
 				{
-					log.InfoFormat("Client {0} requested federated authentication; denying login & dropping connection",
-					               _outsideEP);
+					log.Information("Client {OutsideEndpoint} requested federated authentication; denying login & dropping connection", _outsideEP);
 					await SendLogin7DeniedResponse("Federated authentication is not supported.").ConfigureAwait(false);
 					return null;
 				}
@@ -887,23 +799,23 @@ namespace TDSProxy
 			}
 			catch (EndOfStreamException)
 			{
-				log.InfoFormat("Client {0} closed the connection before sending a Login7 message", _outsideEP);
+				log.Information("Client {OutsideEndpoint} closed the connection before sending a Login7 message", _outsideEP);
 			}
 			catch (TDSInvalidPacketException ipe)
 			{
-				log.Error($"Client {_outsideEP} sent invalid TDS data", ipe);
+				log.Error("Client {OutsideEndpoint} sent invalid TDS data", _outsideEP);
 			}
 			catch (TDSInvalidMessageException ime)
 			{
-				log.Error($"Client {_outsideEP} sent invalid TDS message within valid TDS packets", ime);
+				log.Error("Client {OutsideEndpoint} sent invalid TDS message within valid TDS packets", _outsideEP);
 			}
 			catch (TaskCanceledException tce)
 			{
-				log.Error($"Timed out reading Login7 from client {_outsideEP}", tce);
+				log.Error("Timed out reading Login7 from client {OutsideEndpoint}", _outsideEP);
 			}
 			catch (Exception e)
 			{
-				log.Error($"Error reading Login7 from client {_outsideEP}", e);
+				log.Error("Error reading Login7 from client {OutsideEndpoint}", _outsideEP);
 			}
 
 			return null;
@@ -998,9 +910,7 @@ namespace TDSProxy
 					var firstPacketType = firstPacket.PacketType;
 					if (firstPacketType != TDSMessageType.TabularResult)
 					{
-						log.ErrorFormat("Server {0} responded with a {1} message when expecting a Login response",
-						                _insideEP,
-						                firstPacketType);
+						log.Error("Server {InsideEndpoint} responded with a {FirstPacketType} message when expecting a Login response", _insideEP, firstPacketType);
 						break;
 					}
 
@@ -1010,8 +920,7 @@ namespace TDSProxy
 					{
 						// Server denied login. Log the error/info message(s) but forward only a generic login denied message to the client.
 						var messageTokens = tokenList.OfType<TDSMessageToken>().ToList();
-						log.ErrorFormat("SQL Server denied login with the following error messages:\r\n\t{0}",
-						                messageTokens.Count == 0 ? "(none)" : string.Join("\r\n\t", messageTokens));
+						log.Error("SQL Server denied login with the following error messages:\r\n\t{ErrorMessages}", messageTokens.Count == 0 ? "(none)" : string.Join("\r\n\t", messageTokens));
 						break;
 					}
 
@@ -1027,24 +936,21 @@ namespace TDSProxy
 				}
 				catch (EndOfStreamException)
 				{
-					log.InfoFormat("Server {0} closed the connection before responding to LOGIN7 for {1}",
-					               _insideEP,
-					               _outsideEP);
+					log.Information("Server {InsideEndpoint} closed the connection before responding to LOGIN7 for {OutsideEndpoint}", _insideEP, _outsideEP);
 				}
 				catch (TDSInvalidPacketException ipe)
 				{
-					log.Error($"Server {_insideEP} sent invalid TDS data for {_outsideEP}", ipe);
+					log.Error("Server {InsideEndpoint} sent invalid TDS data for {OutsideEndpoint}", _insideEP, _outsideEP);
 				}
 				catch (TDSInvalidMessageException ime)
 				{
 					var payload = loginResponse?.DumpReceivedPayload("    ");
 					payload = string.IsNullOrEmpty(payload) ? "<no payload>" : "\r\nMessage received:\r\n" + payload;
-					log.Error($"Server {_insideEP} sent invalid TDS message within valid TDS packets for {_outsideEP}{payload}",
-					          ime);
+					log.Error("Server {InsideEndpoint} sent invalid TDS message within valid TDS packets for {OutsideEndpoint}{Payload}", _insideEP, _outsideEP, payload);
 				}
 				catch (Exception e)
 				{
-					log.Error($"Error reading Login response from server {_insideEP} for client {_outsideEP}", e);
+					log.Error("Error reading Login response from server {InsideEndpoint} for client {OutsideEndpoint}", _insideEP, _outsideEP);
 				}
 			} while (false);
 
@@ -1074,7 +980,7 @@ namespace TDSProxy
 			}
 			catch (Exception e)
 			{
-				log.Debug($"Error sending TLS close_notify to {_insideEP}", e);
+				log.Debug("Error sending TLS close_notify to {InsideEndpoint}", _insideEP);
 			}
 		}
 
@@ -1099,12 +1005,7 @@ namespace TDSProxy
 							var tdsType = (TDSMessageType)packetTypeBuffer[0];
 							var packet = await TDSPacket.ReadSinglePacketAsync(tdsType, outsideStream, false);
 							if (VerboseLogging)
-								log.DebugFormat("Read TDS {0} packet of {1} bytes from {2} on {3}, forwarding to {4}",
-								                tdsType,
-								                packet.Length,
-								                _outsideEP,
-								                outsideStreamName,
-								                _insideEP);
+								log.Debug("Read TDS {TdsType} packet of {Length} bytes from {OutsideEndpoint} on {OutsideStreamName}, forwarding to {InsideEndpoint}", tdsType, packet.Length, _outsideEP, outsideStreamName, _insideEP);
 							await packet.WriteToStreamAsync(InsideTdsStream);
 						}
 						else if (SMPPacket.IsSMPPacketType(packetTypeBuffer[0]))
@@ -1112,22 +1013,12 @@ namespace TDSProxy
 							var smpType = (SmpPacketType)packetTypeBuffer[0];
 							var packet = await SMPPacket.ReadFromStreamAsync(outsideStream, false, smpType);
 							if (VerboseLogging)
-								log.DebugFormat(
-									"Read SMP (MARS) {0} packet of {1} bytes from {2} on {3}, forwarding to {4}",
-									packet.Flags,
-									packet.Length,
-									_outsideEP,
-									outsideStreamName,
-									_insideEP);
+								log.Debug("Read SMP (MARS) {Flags} packet of {Length} bytes from {OutsideEndpoint} on {OutsideStreamName}, forwarding to {InsideEndpoint}", packet.Flags, packet.Length, _outsideEP, outsideStreamName, _insideEP);
 							await packet.WriteToStreamAsync(InsideTdsStream);
 						}
 						else
 						{
-							log.ErrorFormat(
-								"Unexpected message type {0:X2} received from {1} on {2} - killing connection.",
-								packetTypeBuffer[0],
-								_outsideEP,
-								outsideStreamName);
+							log.Error("Unexpected message type {PacketTypeBuffer:X2} received from {OutsideEndpoint} on {OutsideStreamName} - killing connection.", packetTypeBuffer[0], _outsideEP, outsideStreamName);
 							Close();
 							return;
 						}
@@ -1136,9 +1027,7 @@ namespace TDSProxy
 						break;
 				}
 
-				log.DebugFormat("Closing _insideClient for Send to {0} and _outsideClient for Receive from {1}",
-				                _insideEP,
-				                _outsideEP);
+				log.Debug("Closing _insideClient for Send to {InsideEndpoint} and _outsideClient for Receive from {OutsideEndpoint}", _insideEP, _outsideEP);
 				await ShutdownInsideTlsAsync().ConfigureAwait(false);
 				_insideClient.Client.Shutdown(SocketShutdown.Send);
 				_outsideClient.Client.Shutdown(SocketShutdown.Receive);
@@ -1171,11 +1060,7 @@ namespace TDSProxy
 							var tdsType = (TDSMessageType)packetTypeBuffer[0];
 							var packet = await TDSPacket.ReadSinglePacketAsync(tdsType, InsideTdsStream, false);
 							if (VerboseLogging)
-								log.DebugFormat("Read TDS {0} packet of {1} bytes from {2} for {3}",
-								                tdsType,
-								                packet.Length,
-								                _insideEP,
-								                _outsideEP);
+								log.Debug("Read TDS {TdsType} packet of {Length} bytes from {InsideEndpoint} for {OutsideEndpoint}", tdsType, packet.Length, _insideEP, _outsideEP);
 							if (null != flushTask)
 							{
 								await flushTask.ConfigureAwait(false);
@@ -1189,11 +1074,7 @@ namespace TDSProxy
 							var smpType = (SmpPacketType)packetTypeBuffer[0];
 							var packet = await SMPPacket.ReadFromStreamAsync(InsideTdsStream, false, smpType);
 							if (VerboseLogging)
-								log.DebugFormat("Read SMP (MARS) {0} packet of {1} bytes from {2} for {3}",
-								                packet.Flags,
-								                packet.Length,
-								                _insideEP,
-								                _outsideEP);
+								log.Debug("Read SMP (MARS) {Flags} packet of {Length} bytes from {InsideEndpoint} for {OutsideEndpoint}", packet.Flags, packet.Length, _insideEP, _outsideEP);
 							if (null != flushTask)
 							{
 								await flushTask.ConfigureAwait(false);
@@ -1204,11 +1085,7 @@ namespace TDSProxy
 						}
 						else
 						{
-							log.ErrorFormat(
-								"Unexpected message type {0:X2} received from {1} for {2} - killing connection.",
-								packetTypeBuffer[0],
-								_insideEP,
-								_outsideEP);
+							log.Error("Unexpected message type {PacketTypeBuffer:X2} received from {InsideEndpoint} for {OutsideEndpoint} - killing connection.", packetTypeBuffer[0], _insideEP, _outsideEP);
 							Close();
 							return;
 						}
@@ -1222,10 +1099,7 @@ namespace TDSProxy
 						flushTask = outsideStream.FlushAsync();
 				}
 
-				log.DebugFormat("{0} _outsideClient for Send to {1} and _insideClient for Receive for {2}",
-				                flushAfterWrite ? "Flushing _outsideSSL and closing" : "Closing",
-				                _insideEP,
-				                _outsideEP);
+				log.Debug("{Action} _outsideClient for Send to {InsideEndpoint} and _insideClient for Receive for {OutsideEndpoint}", flushAfterWrite ? "Flushing _outsideSSL and closing" : "Closing", _insideEP, _outsideEP);
 				if (flushAfterWrite)
 					_outsideSSL.Flush();
 
@@ -1239,7 +1113,7 @@ namespace TDSProxy
 					}
 					catch (Exception e)
 					{
-						log.Debug($"Error sending TLS close_notify to {_outsideEP}", e);
+						log.Debug("Error sending TLS close_notify to {OutsideEndpoint}", _outsideEP);
 					}
 				}
 

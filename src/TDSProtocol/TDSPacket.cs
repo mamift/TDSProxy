@@ -4,16 +4,13 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using JetBrains.Annotations;
+using Serilog;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public class TDSPacket
 	{
-		#region Log4Net
-		static readonly log4net.ILog log = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSPacket>();
 
 		private static readonly HashSet<TDSMessageType> KnownPacketTypes =
 			new HashSet<TDSMessageType>(Enum.GetValues(typeof(TDSMessageType)).Cast<TDSMessageType>());
@@ -106,7 +103,7 @@ namespace TDSProtocol
 				await stream.WriteAsync(packet, 0, thisPacketLength, cancellationToken);
 
 				if (DumpPackets)
-					log.DebugFormat("Wrote {0} packet. Data:\r\n{1}", messageType, packet.FormatAsHex());
+					log.Debug("Wrote {MessageType} packet. Data:\r\n{Data}", messageType, packet.FormatAsHex());
 
 				payloadOffset += thisPayloadLength;
 			}
@@ -230,7 +227,7 @@ namespace TDSProtocol
 			}
 
 			if (DumpPackets)
-				log.DebugFormat("Received {0} packet. Data:\r\n{1}", type, header.Concat(payload).FormatAsHex());
+				log.Debug("Received {MessageType} packet. Data:\r\n{Data}", type, header.Concat(payload).FormatAsHex());
 
 			return new TDSPacket
 			{

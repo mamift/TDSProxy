@@ -1,10 +1,8 @@
 ﻿using System;
 using System.IO;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public class TDSEnvChangeToken : TDSToken
 	{
 		public TDSEnvChangeToken(TDSTokenStreamMessage message) : base(message)
@@ -22,8 +20,6 @@ namespace TDSProtocol
 		#endregion
 
 		#region Type
-
-		[PublicAPI]
 		public enum EnvChangeType : byte
 		{
 			Database = 1,

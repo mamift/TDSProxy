@@ -6,10 +6,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
-using log4net;
-using log4net.Core;
-using log4net.Repository.Hierarchy;
 using SampleAuthenticator;
+using Serilog;
 using TDSProxy;
 using TDSProxy.Configuration;
 
@@ -27,7 +25,7 @@ namespace TDSProxyBenchmarks
 		{
 			var certificate = X509CertificateLoader.LoadPkcs12FromFile(options.CertificatePath,
 				options.CertificatePassword, X509KeyStorageFlags.Exportable);
-			ConfigureLogging(Level.Off);
+			ConfigureLogging();
 			TDSProxyService.AllowUnencryptedConnections = true;
 
 			var service = new TDSProxyService();
@@ -136,11 +134,13 @@ namespace TDSProxyBenchmarks
 			return listener;
 		}
 
-		private static void ConfigureLogging(Level level)
+		/// <summary>
+		/// Nothing is written until <see cref="BenchmarkLogCapture"/> swaps in a capturing logger:
+		/// the measured window must not pay for sink I/O.
+		/// </summary>
+		private static void ConfigureLogging()
 		{
-			var hierarchy = (Hierarchy)LogManager.GetRepository();
-			hierarchy.Root.Level = level;
-			hierarchy.Configured = true;
+			Log.Logger = new LoggerConfiguration().CreateLogger();
 		}
 	}
 }

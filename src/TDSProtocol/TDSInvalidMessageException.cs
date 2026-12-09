@@ -1,9 +1,7 @@
 ﻿using System;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public class TDSInvalidMessageException : Exception
 	{
 		public TDSMessageType MessageType { get; }

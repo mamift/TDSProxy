@@ -3,19 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using JetBrains.Annotations;
+using Serilog;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public abstract class TDSTokenStreamMessage : TDSMessage
 	{
-		#region Log4Net
-
-		static readonly log4net.ILog log =
-			log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSTokenStreamMessage>();
 
 		#region RawMessage
 
@@ -123,7 +117,7 @@ namespace TDSProtocol
 						throw new Exception($"Error parsing token #{tn} starting at offset {offs}", e);
 					}
 
-					log.DebugFormat("Read token #{0} at offset {1} of type {2}, length {3}", tn, offs, token.TokenId, token.ReceivedLength);
+					log.Debug("Read token #{Tn} at offset {Offs} of type {TokenId}, length {ReceivedLength}", tn, offs, token.TokenId, token.ReceivedLength);
 
 					AddToken(token);
 					isDone = token is TDSDoneToken done && !done.Status.HasFlag(TDSDoneToken.StatusEnum.More);

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.IO;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
@@ -18,8 +17,6 @@ namespace TDSProtocol
 		public int Length => TdsVersions.IsAtLeast72(TdsVersion) ? LengthTDS72AndAfter : LengthBeforeTDS72;
 
 		#region Status
-
-		[PublicAPI, Flags]
 		public enum StatusEnum : ushort
 		{
 			Final = 0x0000,

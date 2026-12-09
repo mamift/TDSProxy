@@ -4,18 +4,13 @@ using System.Configuration;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using JetBrains.Annotations;
+using Serilog;
 
 namespace TDSProtocol
 {
 	public class TDSLogin7Message : TDSMessage
 	{
-		#region Log4Net
-
-		static readonly log4net.ILog log =
-			log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSLogin7Message>();
 
 		public override TDSMessageType MessageType => TDSMessageType.Login7;
 
@@ -103,7 +98,7 @@ namespace TDSProtocol
 
 		#region OptionFlags1
 
-		[Flags, PublicAPI]
+		[Flags]
 		public enum OptionFlags1Enum : byte
 		{
 			ByteOrderMask = 0x01,
@@ -144,7 +139,7 @@ namespace TDSProtocol
 
 		#region OptionFlags2
 
-		[Flags, PublicAPI]
+		[Flags]
 		public enum OptionFlags2Enum : byte
 		{
 			LanguageFatal = 0x01,
@@ -181,7 +176,7 @@ namespace TDSProtocol
 
 		#region TypeFlags
 
-		[Flags, PublicAPI]
+		[Flags]
 		public enum TypeFlagsEnum : byte
 		{
 			SqlTypeMask = 0x0F,
@@ -209,7 +204,7 @@ namespace TDSProtocol
 
 		#region OptionFlags3
 
-		[Flags, PublicAPI]
+		[Flags]
 		public enum OptionFlags3Enum : byte
 		{
 			ChangePassword = 0x01,
@@ -257,7 +252,7 @@ namespace TDSProtocol
 
 		#region ClientLCID
 
-		[Flags, PublicAPI]
+		[Flags]
 		public enum ClientLCIDEnum : uint
 		{
 			LCIDMask = 0x000fffff,
@@ -365,8 +360,6 @@ namespace TDSProtocol
 		#endregion
 
 		#region FeatureExt
-
-		[PublicAPI]
 		public enum FeatureId : byte
 		{
 			SessionRecovery = 1,
@@ -701,9 +694,7 @@ namespace TDSProtocol
 				// Read fixed data
 				var length = br.ReadInt32();
 				if (length != Payload.Length)
-					log.WarnFormat("Payload length mismatch - message length = {0} but length field says {1}",
-					               Payload.Length,
-					               length);
+					log.Warning("Payload length mismatch - message length = {Length} but length field says {Length2}", Payload.Length, length);
 
 				if (length > Payload.Length)
 					throw new TDSInvalidMessageException(
@@ -771,10 +762,7 @@ namespace TDSProtocol
 					}
 					else
 					{
-						log.WarnFormat(
-							"Client announced version >= 7.2 but offset/length block not long enough to contain additional fields (hostNameOffset = {0}, current position = {1})",
-							hostNameOffset,
-							ms.Position);
+						log.Warning("Client announced version >= 7.2 but offset/length block not long enough to contain additional fields (hostNameOffset = {HostNameOffset}, current position = {Position})", hostNameOffset, ms.Position);
 					}
 				}
 
@@ -825,8 +813,7 @@ namespace TDSProtocol
 							Payload);
 
 					if (extensionLength > 4)
-						log.WarnFormat("cbExtension value was unexpected - actual = {0}, expected = 4",
-						               extensionLength);
+						log.Warning("cbExtension value was unexpected - actual = {ExtensionLength}, expected = 4", extensionLength);
 
 					if (extensionLength >= 4)
 					{
@@ -920,10 +907,10 @@ namespace TDSProtocol
 						var dumpId = Guid.NewGuid().ToString("D") + ".log";
 						var file = Path.Combine(dumpDir, dumpId);
 						File.WriteAllBytes(file, Payload);
-						log.Debug($"Dumped as {file}");
+						log.Debug("Dumped as {File}", file);
 					}
 
-					log.WarnFormat("Login message length was {0} but read {1} bytes", length, ms.Position);
+					log.Warning("Login message length was {Length} but read {Position} bytes", length, ms.Position);
 				}
 			}
 		}

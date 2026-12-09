@@ -1,12 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <RootNamespace>SampleAuthenticator</RootNamespace>
     <AssemblyName>SampleAuthenticator</AssemblyName>
-    <Nullable>disable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings>
-    <LangVersion>latest</LangVersion>
     <Company>Tech Software LLC</Company>
     <Product>SampleAuthenticator</Product>
     <Title>SampleAuthenticator</Title>

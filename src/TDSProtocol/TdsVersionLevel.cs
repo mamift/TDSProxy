@@ -1,5 +1,4 @@
-using JetBrains.Annotations;
-
+﻿
 namespace TDSProtocol
 {
 	/// <summary>
@@ -10,7 +9,6 @@ namespace TDSProtocol
 	/// LOGIN7 or token layouts, which remain the TDS 7.4 ones. The levels are therefore ordered so that a
 	/// TDS 8.0 session compares as "at least 7.4" for every structural decision.
 	/// </remarks>
-	[PublicAPI]
 	public enum TdsVersionLevel
 	{
 		Unknown = 0,
@@ -26,7 +24,6 @@ namespace TDSProtocol
 	/// <summary>
 	/// Known TDS version DWORDs and helpers to map them to a <see cref="TdsVersionLevel"/>.
 	/// </summary>
-	[PublicAPI]
 	public static class TdsVersions
 	{
 		public const uint Tds70 = 0x07000000;

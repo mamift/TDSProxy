@@ -1,38 +1,46 @@
 using System;
 using System.Collections.Generic;
-using log4net;
-using log4net.Appender;
-using log4net.Core;
-using log4net.Layout;
-using log4net.Repository.Hierarchy;
+using System.Linq;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace TDSProxyTests
 {
-	/// <summary>Captures log4net messages for the duration of one test.</summary>
+	/// <summary>
+	/// Captures Serilog events for the duration of one test by attaching a sink to <see cref="Log.Logger"/>.
+	/// Production code holds its own <c>ILogger</c> references created from the static logger, so a test
+	/// that needs captured output must install this before the code under test first touches its logger.
+	/// </summary>
 	internal sealed class LogCapture : IDisposable
 	{
-		private readonly Hierarchy _hierarchy;
-		private readonly Level _originalLevel;
-		private readonly TestAppender _appender = new TestAppender();
+		private readonly TestSink _sink = new TestSink();
+		private readonly Logger _capturingLogger;
+		private readonly ILogger _originalLogger;
 
 		public LogCapture()
 		{
-			_hierarchy = (Hierarchy)LogManager.GetRepository();
-			_originalLevel = _hierarchy.Root.Level;
-			_hierarchy.Root.Level = Level.Debug;
-			_appender.Layout = new PatternLayout("%message");
-			_hierarchy.Root.AddAppender(_appender);
+			_originalLogger = Log.Logger;
+			_capturingLogger = new LoggerConfiguration()
+				.MinimumLevel.Verbose()
+				.WriteTo.Sink(_sink)
+				.CreateLogger();
+
+			Log.Logger = _capturingLogger;
 		}
 
-		public IReadOnlyList<string> Messages => _appender.Messages;
+		public IReadOnlyList<string> Messages => _sink.Messages;
+
+		public bool Contains(string fragment) =>
+			Messages.Any(m => m.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0);
 
 		public void Dispose()
 		{
-			_hierarchy.Root.RemoveAppender(_appender);
-			_hierarchy.Root.Level = _originalLevel;
+			Log.Logger = _originalLogger;
+			_capturingLogger.Dispose();
 		}
 
-		private sealed class TestAppender : AppenderSkeleton
+		private sealed class TestSink : ILogEventSink
 		{
 			private readonly List<string> _messages = new List<string>();
 
@@ -45,11 +53,10 @@ namespace TDSProxyTests
 				}
 			}
 
-			protected override void Append(LoggingEvent loggingEvent)
+			public void Emit(LogEvent logEvent)
 			{
-				var message = loggingEvent.MessageObject?.ToString() ?? loggingEvent.RenderedMessage ?? string.Empty;
 				lock (_messages)
-					_messages.Add(message);
+					_messages.Add(logEvent.RenderMessage());
 			}
 		}
 	}

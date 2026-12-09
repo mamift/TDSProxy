@@ -1,10 +1,8 @@
 ﻿using System;
 using System.IO;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public static class BinaryReaderExtensions
 	{
 		public static short ReadBigEndianInt16(this BinaryReader reader)
