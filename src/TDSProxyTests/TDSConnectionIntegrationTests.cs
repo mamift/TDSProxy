@@ -79,6 +79,10 @@ namespace TDSProxyTests
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Optional,
 				requireClientTds8: true);
 
+			// A rejected client must see an orderly end of stream, not a connection reset: the proxy
+			// shuts its send side down before closing, so the FIN (not RST) reaches the client. That is
+			// what a real SQL client reports as "the server closed the connection"; a reset surfaces as
+			// "An existing connection was forcibly closed by the remote host" and is a proxy bug.
 			await Assert.ThrowsExactlyAsync<EndOfStreamException>(() => LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port));
 			Assert.IsTrue(capture.Messages.Any(message => message.Contains("requireClientTds8 is set")),
 				"The proxy did not log the requireClientTds8 rejection.");

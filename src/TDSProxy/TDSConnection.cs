@@ -359,6 +359,7 @@ namespace TDSProxy
 					if (_listener.RequireClientTds8 && firstByte != 0x16)
 					{
 						log.Warning("Client {OutsideEndpoint} did not open with a TLS ClientHello; requireClientTds8 is set, dropping connection", _outsideEP);
+						await RejectUnreadClientAsync().ConfigureAwait(false);
 						return false;
 					}
 
@@ -397,6 +398,38 @@ namespace TDSProxy
 			                                    .ReceiveAsync(buffer.AsMemory(0, 1), SocketFlags.Peek, cancellationToken)
 			                                    .ConfigureAwait(false);
 			return received == 0 ? -1 : buffer[0];
+		}
+
+		/// <summary>
+		/// Drops a client that was rejected before it sent anything worth keeping, giving it a graceful EOF
+		/// rather than a reset. The rejection decision only peeks at the client's first byte, so the rest of
+		/// its PRELOGIN is still queued in the receive buffer; closing a socket with unread data makes the
+		/// stack answer the peer with RST instead of FIN, which is what Winsock does (the client then sees
+		/// WSAECONNRESET, "An existing connection was forcibly closed by the remote host") and what BSD
+		/// sockets do too once the peer keeps sending. Shutting down the send side first tells the client no
+		/// PRELOGIN response is coming, and draining until its FIN means the socket closes with an empty
+		/// receive buffer, so every platform delivers an orderly end of stream.
+		/// </summary>
+		private async Task RejectUnreadClientAsync()
+		{
+			try
+			{
+				_outsideClient.Client.Shutdown(SocketShutdown.Send);
+
+				// Bound the drain: the opening message has already arrived, so the queued bytes are read
+				// immediately and a client that still closes promptly hits EOF at once. The budget only
+				// caps a client that keeps writing, so it cannot hold the connection open indefinitely.
+				using var cts = new CancellationTokenSource(250);
+				var discard = new byte[4096];
+				while (await _outsideClient.Client.ReceiveAsync(discard, SocketFlags.None, cts.Token).ConfigureAwait(false) > 0)
+				{
+				}
+			}
+			catch (Exception)
+			{
+				// The client may have gone away already, or may still be writing when the budget expires.
+				// Closing the socket releases it either way.
+			}
 		}
 
 		/// <summary>
