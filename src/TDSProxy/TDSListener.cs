@@ -177,7 +177,7 @@ namespace TDSProxy
 				log.Information("Accepted connection from {RemoteEndPoint} on {LocalEndPoint}, will forward to {ForwardTo}", readClient.Client.RemoteEndPoint, readClient.Client.LocalEndPoint, ForwardTo);
 
 				// Handle stop requested
-				if (_service?.StopRequested == true)
+				if (_service.StopRequested)
 				{
 					log.Information("Service was ending, closing connection and returning.");
 					readClient.Close();
@@ -237,7 +237,7 @@ namespace TDSProxy
 			if (!_stopped)
 			{
 				_stopped = true;
-				_service?.RemoveListener(this);
+				_service.RemoveListener(this);
 				_tcpListener?.Stop();
 				if (null != _mefContainer)
 				{
