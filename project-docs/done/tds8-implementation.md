@@ -2,7 +2,7 @@
 
 Tracks the implementation of the phased plan in `docs/sql-server-2025-tds-8.md`. That document is the design source of truth; this document records what has actually been built, what was verified, and what remains.
 
-Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, with a baseline of 25 passing tests in `TDSProtocolTests`.
+Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, with a baseline of 25 passing tests in `TDSProtocolTests`. The branch was raised for review against `master` as [pull request #1](https://github.com/mamift/TDSProxy/pull/1) on 2026-12-09; outstanding work is listed under Next tasks.
 
 ## Phase status
 
