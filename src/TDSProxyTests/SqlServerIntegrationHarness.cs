@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,7 +8,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
-using log4net.Config;
 using Microsoft.Data.SqlClient;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SampleAuthenticator;
@@ -43,12 +42,8 @@ namespace TDSProxyTests
 
 		public static async Task<SqlServerIntegrationHarness> StartAsync(string name, string image, bool forceEncryption = false)
 		{
-			var logConfig = new FileInfo(Path.Combine(AppContext.BaseDirectory, "log4net.config"));
-			if (logConfig.Exists)
-				XmlConfigurator.Configure(logConfig);
-
 			var certificate = TestCertificate.CreateServerCertificate();
-			MsSqlContainer sqlServer = null;
+			MsSqlContainer? sqlServer = null;
 			try
 			{
 				// SQL Server enables TLS as soon as a certificate is configured before the server
@@ -85,7 +80,9 @@ namespace TDSProxyTests
 				throw;
 			}
 
-			return new SqlServerIntegrationHarness(name, sqlServer, certificate);
+			return new SqlServerIntegrationHarness(name,
+				sqlServer ?? throw new InvalidOperationException("The SQL Server container was not created."),
+				certificate);
 		}
 
 		/// <summary>
@@ -108,7 +105,7 @@ namespace TDSProxyTests
 			{
 				var connectionString = new SqlConnectionStringBuilder
 				{
-					DataSource = $"{IPAddress.Loopback},{listener.LocalEndPoint.Port}",
+					DataSource = $"{IPAddress.Loopback},{GetLocalEndPoint(listener).Port}",
 					UserID = LoginName,
 					Password = LoginPassword,
 					InitialCatalog = "master",
@@ -154,7 +151,7 @@ namespace TDSProxyTests
 			var arguments = new List<string>
 			{
 				sqlCmd,
-				"-S", $"host.docker.internal,{listener.LocalEndPoint.Port}",
+				"-S", $"host.docker.internal,{GetLocalEndPoint(listener).Port}",
 				"-U", LoginName,
 				"-P", LoginPassword
 			};
@@ -203,13 +200,21 @@ namespace TDSProxyTests
 			{
 				Name = "integration",
 				Dll = typeof(SampleAuthenticator.SampleAuthenticator).Assembly.Location,
-				Class = typeof(SampleAuthenticator.SampleAuthenticator).FullName
+				Class = typeof(SampleAuthenticator.SampleAuthenticator).FullName ?? string.Empty
 			});
 
 			var listener = new TDSListener(service, configuration, _proxyCertificate);
-			Assert.IsNotNull(listener.LocalEndPoint, "The proxy listener did not start; see the test output for the logged error.");
+			_ = GetLocalEndPoint(listener);
 			return listener;
 		}
+
+		/// <summary>
+		/// Fails the test with a useful message when the listener could not start, instead of throwing a
+		/// bare <see cref="NullReferenceException"/> from the first use of the port.
+		/// </summary>
+		private static IPEndPoint GetLocalEndPoint(TDSListener listener) =>
+			listener.LocalEndPoint ??
+			throw new AssertFailedException("The proxy listener did not start; see the test output for the logged error.");
 
 		/// <summary>
 		/// Opens two readers at the same time; without MARS this throws on the second command. MARS
@@ -270,7 +275,8 @@ namespace TDSProxyTests
 
 		private static byte[] CreatePrivateKeyPem(X509Certificate2 certificate)
 		{
-			using var key = certificate.GetRSAPrivateKey();
+			using var key = certificate.GetRSAPrivateKey() ??
+				throw new InvalidOperationException("The test certificate has no RSA private key.");
 			return System.Text.Encoding.ASCII.GetBytes(new string(PemEncoding.WriteString("PRIVATE KEY", key.ExportPkcs8PrivateKey())) + "\n");
 		}
 

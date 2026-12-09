@@ -12,7 +12,7 @@ listener with `serverEncryption`: `optional` (default, plaintext TDS 7.x), `mand
 negotiated through PRELOGIN) or `strict` (TDS 8.0, TLS with ALPN `tds/8.0` before PRELOGIN). Either leg
 can be strict independently of the other.
 
-The proxy's own version is stamped once in `Version.props` at the repository root (`0.9.0`) and applied
+The proxy's own version is stamped once in `Version.props` at the repository root (`0.10.1`) and applied
 to every project by `Directory.Build.props`; it describes the build, not the TDS version it speaks.
 
 What it *is* coupled to is not the server version but the shape of the **login response**. See
@@ -282,3 +282,51 @@ than line number:
   `TDSPacket`, `SMPPacket`
 * The token whitelist is whatever `TDSToken` subclasses exist in `src/TDSProtocol/`; adding a class
   automatically widens it. Re-run the table above if any `TDSTokenType` member gains an implementation.
+
+## Running the proxy
+
+`src/TDSProxy.Server` is the default host: it reads its targets and client connection settings from
+`appsettings.json` instead of the `tdsProxy` section of an application configuration file, so it can run
+outside Windows. Configure the certificate clients are served, the port to listen on, and one entry per
+SQL Server under `Proxy:Targets`:
+
+```json
+{
+  "Proxy": {
+    "ClientConnection": {
+      "ListenOnPort": 1433,
+      "CertificatePath": "/certs/proxy.pfx",
+      "CertificatePassword": "",
+      "RequireClientTds8": false
+    },
+    "Targets": [
+      {
+        "Name": "sql2022",
+        "ForwardToHost": "sqlserver",
+        "ForwardToPort": 1433,
+        "ServerEncryption": "mandatory",
+        "ServerTrustCertificate": true
+      }
+    ]
+  }
+}
+```
+
+Every setting can also come from the environment with a `TDSPROXY_` prefix and a double underscore per
+level (`TDSPROXY_Proxy__Targets__0__ForwardToHost=sqlserver`), which is how the compose file overrides the
+image defaults. At least one authenticator must be configured under
+`Proxy:ClientConnection:Authenticators`; each entry names the assembly and type of an `IAuthenticator`
+implementation.
+
+Run it directly with `dotnet run --project src/TDSProxy.Server`, or run the proxy and a SQL Server together
+with `docker compose -f docker/docker-compose.yml up`. The compose stack generates a self-signed certificate
+into a volume, waits for SQL Server to become healthy, and publishes the proxy on port 11433. The Windows
+service in `src/TDSProxy` is unchanged and still reads the `tdsProxy` configuration section.
+
+Client connections are logged with metadata only — remote endpoint, target name, open time, login time,
+total lifetime and outcome — and never with credentials:
+
+```
+[INF] TDSProxy.TDSConnection - Connection from 172.21.0.2:33335 to sqlserver opened at 2026-12-09T09:53:41.8451778Z and logged in after 32 ms (client TDS 74000004, server leg Mandatory)
+[INF] TDSProxy.TDSConnection - Connection from 172.21.0.2:33335 to sqlserver closed after 64 ms (was Connected); it had been forwarding from 172.21.0.2:33335 to 172.21.0.2:1433
+```

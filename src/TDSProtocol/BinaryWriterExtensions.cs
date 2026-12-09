@@ -25,13 +25,13 @@ namespace TDSProtocol
 			writer.Write(new[] { (byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value });
 		}
 
-		public static void WriteUnicodeBytes(this BinaryWriter writer, string value)
+		public static void WriteUnicodeBytes(this BinaryWriter writer, string? value)
 		{
 			if (null != value)
 				writer.Write(Unicode.Instance.GetBytes(value));
 		}
 
-		public static void WriteBVarchar(this BinaryWriter writer, string value)
+		public static void WriteBVarchar(this BinaryWriter writer, string? value)
 		{
 			if (value?.Length > byte.MaxValue)
 				throw new ArgumentException($"B_VARCHAR strings must not be longer than {byte.MaxValue} characters", nameof(value));
@@ -45,7 +45,7 @@ namespace TDSProtocol
 			}
 		}
 
-		public static void WriteUsVarchar(this BinaryWriter writer, string value)
+		public static void WriteUsVarchar(this BinaryWriter writer, string? value)
 		{
 			if (value?.Length > ushort.MaxValue)
 				throw new ArgumentException($"US_VARCHAR strings must not be longer than {ushort.MaxValue} characters", nameof(value));
@@ -59,7 +59,7 @@ namespace TDSProtocol
 			}
 		}
 
-		public static void WriteObfuscatedPassword(this BinaryWriter writer, string password)
+		public static void WriteObfuscatedPassword(this BinaryWriter writer, string? password)
 		{
 			if (null != password)
 			{

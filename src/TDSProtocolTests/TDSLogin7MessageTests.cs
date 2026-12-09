@@ -891,7 +891,7 @@ namespace TDSProtocolTests
 				0x2F, 0xCD, 0x58, 0xDA, 0x0F, 0x7F, 0xBD, 0x9C, 0xD0, 0x8B, 0xF2, 0x15, 0x85, 0xF3, 0x83, 0x20,
 				0x7C, 0x22, 0xF8, 0x17, 0x9A, 0x95, 0x8F, 0xFF
 			};
-			byte[] actual = msg.Payload;
+			byte[]? actual = msg.Payload;
 
 			EnumerableAssert.AreEqual(expected, actual);
 		}
@@ -967,7 +967,7 @@ namespace TDSProtocolTests
 
 			#region IComparer<FeatureOpt> Members
 
-			public int Compare(TDSLogin7Message.FeatureOpt x, TDSLogin7Message.FeatureOpt y)
+			public int Compare(TDSLogin7Message.FeatureOpt? x, TDSLogin7Message.FeatureOpt? y)
 			{
 				if (x == null)
 					return y == null ? 0 : -1;

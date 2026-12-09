@@ -9,7 +9,7 @@ namespace SampleAuthenticator
 	[Export(typeof(IAuthenticator))]
 	public class SampleAuthenticator : IAuthenticator
 	{
-		public AuthenticationResult Authenticate(IPAddress clientIp, string username, string password, string database)
+		public AuthenticationResult Authenticate(IPAddress clientIp, string? username, string? password, string? database)
 		{
 			return new AuthenticationResult
 			{

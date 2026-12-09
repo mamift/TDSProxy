@@ -1,9 +1,10 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Serilog;
 using TDSProtocol;
 
 namespace TDSProxy
@@ -21,9 +22,7 @@ namespace TDSProxy
 	/// </remarks>
 	sealed class TdsTlsPacketStream : Stream
 	{
-		#region Log4Net
-		static readonly log4net.ILog log = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-		#endregion
+		static readonly ILogger log = Log.ForContext<TdsTlsPacketStream>();
 
 		// ReSharper disable once MemberCanBePrivate.Global -- evaluated lazily after command-line parsing
 		static readonly bool VerboseLogging = TDSProxyService.VerboseLoggingInWrapper;
@@ -34,7 +33,7 @@ namespace TDSProxy
 		readonly ushort _spid;
 		readonly string _peer;
 
-		byte[] _pendingPayload;
+		byte[]? _pendingPayload;
 		int _pendingOffset;
 
 		public TdsTlsPacketStream(Stream innerStream,
@@ -119,10 +118,7 @@ namespace TDSProxy
 			{
 				if (null != _pendingPayload)
 				{
-					log.WarnFormat("Discarding {0} of {1} bytes from unconsumed wrapper from {2}",
-					               _pendingPayload.Length,
-					               _pendingPayload.Length - _pendingOffset,
-					               _peer);
+					log.Warning("Discarding {Length} of {PendingLength} bytes from unconsumed wrapper from {Peer}", _pendingPayload.Length, _pendingPayload.Length - _pendingOffset, _peer);
 					_pendingPayload = null;
 					_pendingOffset = 0;
 				}
@@ -130,10 +126,7 @@ namespace TDSProxy
 				var underlyingBytes =
 					await _innerStream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
 				if (VerboseLogging)
-					log.DebugFormat("Returning {0} bytes (requested {1}) from {2} in non-wrapped mode",
-					                underlyingBytes,
-					                count,
-					                _peer);
+					log.Debug("Returning {UnderlyingBytes} bytes (requested {Count}) from {Peer} in non-wrapped mode", underlyingBytes, count, _peer);
 				return underlyingBytes;
 			}
 
@@ -153,10 +146,7 @@ namespace TDSProxy
 				}
 
 				if (VerboseLogging)
-					log.DebugFormat("Returning {0} bytes from buffer (caller requested {1}), peer = {2}",
-					                returnCount,
-					                count,
-					                _peer);
+					log.Debug("Returning {ReturnCount} bytes from buffer (caller requested {Count}), peer = {Peer}", returnCount, count, _peer);
 				return returnCount;
 			}
 
@@ -164,7 +154,7 @@ namespace TDSProxy
 			// that a peer which skips the tunnelling altogether still gets a clean handshake attempt.
 			var peekBuf = new byte[1];
 			if (VerboseLogging)
-				log.DebugFormat("Peeking for a TDS-wrapped SSL packet from {0}", _peer);
+				log.Debug("Peeking for a TDS-wrapped SSL packet from {Peer}", _peer);
 			var byteCount = await _innerStream.ReadAsync(peekBuf, 0, 1, cancellationToken).ConfigureAwait(false);
 			if (byteCount == 0)
 				return 0;
@@ -173,7 +163,7 @@ namespace TDSProxy
 			    TDSMessageType.TabularResult == (TDSMessageType)peekBuf[0])
 			{
 				if (VerboseLogging)
-					log.DebugFormat("Reading TDS-wrapped SSL packet from {0}", _peer);
+					log.Debug("Reading TDS-wrapped SSL packet from {Peer}", _peer);
 				// Use the actual first packet type: TDS 8.0 servers answer client-leg handshakes with
 				// TabularResult packets, while 7.x clients send PRELOGIN packets, and a single TLS record
 				// may span several packets of that type.
@@ -182,7 +172,7 @@ namespace TDSProxy
 				                    .ConfigureAwait(false);
 				var payload = CombinePayloads(packets);
 				if (VerboseLogging)
-					log.DebugFormat("Got {0} bytes of SSL payload from {1}", payload.Length, _peer);
+					log.Debug("Got {Length} bytes of SSL payload from {Peer}", payload.Length, _peer);
 
 				var unwrappedCount = Math.Min(payload.Length, count);
 				Buffer.BlockCopy(payload, 0, buffer, offset, unwrappedCount);
@@ -193,12 +183,7 @@ namespace TDSProxy
 				}
 
 				if (VerboseLogging)
-					log.DebugFormat(
-						"Returning {0} bytes from unwrapped data of {1} bytes (caller requested {2}), peer = {3}",
-						unwrappedCount,
-						payload.Length,
-						count,
-						_peer);
+					log.Debug("Returning {UnwrappedCount} bytes from unwrapped data of {Length} bytes (caller requested {Count}), peer = {Peer}", unwrappedCount, payload.Length, count, _peer);
 				return unwrappedCount;
 			}
 
@@ -212,14 +197,13 @@ namespace TDSProxy
 			{
 				Wrapping = false;
 				if (VerboseLogging)
-					log.DebugFormat("Peer {0} sent a non-wrapper packet; switching to raw TLS records", _peer);
+					log.Debug("Peer {Peer} sent a non-wrapper packet; switching to raw TLS records", _peer);
 			}
 
 			if (count == 1)
 			{
 				if (VerboseLogging)
-					log.DebugFormat("Returning 1 byte after peek showed non-TDS packet (caller requested 1), peer = {0}",
-					                _peer);
+					log.Debug("Returning 1 byte after peek showed non-TDS packet (caller requested 1), peer = {Peer}", _peer);
 				return 1;
 			}
 
@@ -227,10 +211,7 @@ namespace TDSProxy
 			                  .ReadAsync(buffer, offset + 1, count - 1, cancellationToken)
 			                  .ConfigureAwait(false);
 			if (VerboseLogging)
-				log.DebugFormat("Returning {0} bytes from network after peek showed non-TDS packet (caller requested {1}), peer = {2}",
-				                byteCount + 1,
-				                count,
-				                _peer);
+				log.Debug("Returning {ByteCount} bytes from network after peek showed non-TDS packet (caller requested {Count}), peer = {Peer}", byteCount + 1, count, _peer);
 			return byteCount + 1;
 		}
 

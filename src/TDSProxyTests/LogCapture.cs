@@ -1,55 +1,88 @@
 using System;
 using System.Collections.Generic;
-using log4net;
-using log4net.Appender;
-using log4net.Core;
-using log4net.Layout;
-using log4net.Repository.Hierarchy;
+using System.IO;
+using Serilog.Core;
+using Serilog.Events;
+using Serilog.Formatting.Display;
 
 namespace TDSProxyTests
 {
-	/// <summary>Captures log4net messages for the duration of one test.</summary>
+	/// <summary>
+	/// Captures Serilog messages for the duration of one test.
+	/// </summary>
+	/// <remarks>
+	/// Unlike log4net, which resolved <c>ILog</c> through a shared repository on every call, a Serilog
+	/// <c>ILogger</c> is bound when it is created. Production types hold <c>static readonly ILogger</c>
+	/// fields, so a test cannot swap <see cref="Serilog.Log.Logger"/> underneath them: the sink has to be
+	/// part of the pipeline from the start. <see cref="CapturingSink"/> is therefore registered once by
+	/// <see cref="TestLogging"/> and this class only switches its collection on and off.
+	/// </remarks>
 	internal sealed class LogCapture : IDisposable
 	{
-		private readonly Hierarchy _hierarchy;
-		private readonly Level _originalLevel;
-		private readonly TestAppender _appender = new TestAppender();
+		public LogCapture() => CapturingSink.Instance.Begin();
 
-		public LogCapture()
+		public IReadOnlyList<string> Messages => CapturingSink.Instance.Messages;
+
+		public void Dispose() => CapturingSink.Instance.End();
+	}
+
+	/// <summary>
+	/// Keeps a consumer generation of Serilog events in memory. It is always attached to the logger but
+	/// records nothing until a <see cref="LogCapture"/> is active, so ordinary unit tests do not pay for it.
+	/// </summary>
+	internal sealed class CapturingSink : ILogEventSink
+	{
+		public static readonly CapturingSink Instance = new CapturingSink();
+
+		private static readonly MessageTemplateTextFormatter TextFormatter = new MessageTemplateTextFormatter("{Message:l}");
+
+		private readonly List<string> _messages = new List<string>();
+		private int _activeCaptures;
+
+		private CapturingSink()
 		{
-			_hierarchy = (Hierarchy)LogManager.GetRepository();
-			_originalLevel = _hierarchy.Root.Level;
-			_hierarchy.Root.Level = Level.Debug;
-			_appender.Layout = new PatternLayout("%message");
-			_hierarchy.Root.AddAppender(_appender);
 		}
 
-		public IReadOnlyList<string> Messages => _appender.Messages;
-
-		public void Dispose()
+		public IReadOnlyList<string> Messages
 		{
-			_hierarchy.Root.RemoveAppender(_appender);
-			_hierarchy.Root.Level = _originalLevel;
-		}
-
-		private sealed class TestAppender : AppenderSkeleton
-		{
-			private readonly List<string> _messages = new List<string>();
-
-			public IReadOnlyList<string> Messages
+			get
 			{
-				get
-				{
-					lock (_messages)
-						return _messages.ToArray();
-				}
-			}
-
-			protected override void Append(LoggingEvent loggingEvent)
-			{
-				var message = loggingEvent.MessageObject?.ToString() ?? loggingEvent.RenderedMessage ?? string.Empty;
 				lock (_messages)
-					_messages.Add(message);
+					return _messages.ToArray();
+			}
+		}
+
+		internal void Begin()
+		{
+			lock (_messages)
+			{
+				_messages.Clear();
+				_activeCaptures++;
+			}
+		}
+
+		internal void End()
+		{
+			lock (_messages)
+				if (_activeCaptures > 0)
+					_activeCaptures--;
+		}
+
+		public void Emit(LogEvent logEvent)
+		{
+			lock (_messages)
+			{
+				if (_activeCaptures <= 0)
+					return;
+
+				// Render with {Message:l} rather than LogEvent.RenderMessage(): the latter stringifies
+				// string properties with surrounding quotes, so a test looking for "Established TDS 8.0
+				// strict TLS session with server" would never match the quoted rendering. The literal
+				// formatter is also what the console sink writes, so assertions read the same text a
+				// human sees in the log.
+				var writer = new StringWriter();
+				TextFormatter.Format(logEvent, writer);
+				_messages.Add(writer.ToString().TrimEnd());
 			}
 		}
 	}

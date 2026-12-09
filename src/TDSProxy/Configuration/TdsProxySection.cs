@@ -1,7 +1,6 @@
 ﻿using System;
 using System.ComponentModel;
 using System.Configuration;
-using JetBrains.Annotations;
 
 namespace TDSProxy.Configuration
 {
@@ -10,7 +9,6 @@ namespace TDSProxy.Configuration
 		[Browsable(false)]
 		[EditorBrowsable(EditorBrowsableState.Never)]
 		[ConfigurationProperty("xmlns")]
-		[UsedImplicitly]
 		public string Xmlns
 		{
 			get => (string)base["xmlns"];

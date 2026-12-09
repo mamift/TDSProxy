@@ -97,9 +97,10 @@ namespace TDSProtocolTests
 
 			// 0x04 was historically assumed to be the strict value. A live capture shows ODBC Driver 18.7
 			// sending NotSupported (0x02); an unknown value must still round-trip rather than be dropped.
-			Assert.AreEqual(0x04, msg.Payload[0x20]);
+			var payload = msg.Payload ?? throw new AssertFailedException("GeneratePayload did not produce a payload.");
+			Assert.AreEqual(0x04, payload[0x20]);
 
-			TDSPreLoginMessage actual = new TDSPreLoginMessage { Payload = msg.Payload };
+			TDSPreLoginMessage actual = new TDSPreLoginMessage { Payload = payload };
 			actual.InterpretPayload();
 
 			Assert.AreEqual(TDSPreLoginMessage.EncryptionEnum.Strict, actual.Encryption);

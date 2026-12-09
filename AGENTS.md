@@ -18,6 +18,9 @@
   - Thinking output sent to the user should be in English as well.
 - Temporary files: favour storing temporary files under the `./scratch` folder (create it if it does not exist; it should already be git ignored.). 
   - It is only acceptable to store temporary files outside this repo if you run into errors storing under `./scratch`; basically, try `.scratch/` first, and if it fails for whatever reason, then use a temporary folder path outside this repo.
+- When asked to raise a PR in Github, do not write about nor refer to the pull request in any document in the repo. It's presence in GitHub suffices as a record.
+  - Conclude the PR description with a reference to the version number (see `Version.props`); usually every PR should increment the version number.
+- Same applies to Github issues, but it is OK to refer to specific GitHub issue numbers in code comments when fixing bugs.
 
 <!-- CODEGRAPH_START -->
 ## CodeGraph

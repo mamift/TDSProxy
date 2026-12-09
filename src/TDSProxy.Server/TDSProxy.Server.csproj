@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TDSProxy.Server</RootNamespace>
+    <AssemblyName>TDSProxy.Server</AssemblyName>
+    <Company>Tech Software LLC</Company>
+    <Product>TDSProxy.Server</Product>
+    <Title>TDSProxy.Server</Title>
+    <Description>Default host for the TDS proxy: reads its targets and client connection settings from configuration</Description>
+    <Copyright>Copyright © Tech Software LLC, 2014-2020</Copyright>
+    <RuntimeIdentifiers>linux-x64;linux-arm64;win-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.CommandLine" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="9.0.0" />
+    <PackageReference Include="Serilog.Settings.Configuration" Version="11.0.1" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TDSProxy\TDSProxy.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    TDSProxy is both a library and the Windows service host, so its appsettings.json flows into this
+    project's publish output through the project reference and collides with our own file of the same
+    name (NETSDK1152). Only this application's configuration is meaningful here, so drop the inherited
+    one. The service keeps its own copy when it is published directly.
+  -->
+  <Target Name="KeepOnlyServerAppSettings" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish
+        Remove="@(ResolvedFileToPublish)"
+        Condition="'%(Filename)%(Extension)' == 'appsettings.json' AND !$([System.String]::Copy('%(FullPath)').Contains('TDSProxy.Server/'))" />
+    </ItemGroup>
+  </Target>
+
+</Project>

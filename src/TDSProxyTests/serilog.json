@@ -1,0 +1,14 @@
+{
+	"Serilog": {
+		"Using": [ "Serilog.Sinks.Console" ],
+		"MinimumLevel": "Verbose",
+		"WriteTo": [
+			{
+				"Name": "Console",
+				"Args": {
+					"outputTemplate": "{Timestamp:HH:mm:ss.fff} [{ThreadId}] {Level:u3} {SourceContext} - {Message:lj}{NewLine}{Exception}"
+				}
+			}
+		]
+	}
+}

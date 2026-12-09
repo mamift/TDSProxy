@@ -3,18 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
-using JetBrains.Annotations;
+using Serilog;
 
 namespace TDSProtocol
 {
 	public class TDSPreLoginMessage : TDSMessage
 	{
-		#region Log4Net
-
-		static readonly log4net.ILog log =
-			log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSPreLoginMessage>();
 
 		public override TDSMessageType MessageType => TDSMessageType.PreLogin;
 
@@ -106,9 +101,9 @@ namespace TDSProtocol
 		#region InstValidity
 
 		// null-terminated multi-byte character string. MULTI-BYTE!!!
-		private byte[] _instValidity;
+		private byte[]? _instValidity;
 
-		public byte[] InstValidity
+		public byte[]? InstValidity
 		{
 			get => _instValidity;
 			set
@@ -137,8 +132,6 @@ namespace TDSProtocol
 		#endregion
 
 		#region Mars
-
-		[PublicAPI]
 		public enum MarsEnum : byte
 		{
 			Off = 0x00,
@@ -237,8 +230,6 @@ namespace TDSProtocol
 		#endregion
 
 		#region FedAuthRequired
-
-		[PublicAPI]
 		public enum FedAuthRequiredEnum : byte
 		{
 			ClientSupportsSspiOrFederation = 0x01,
@@ -263,9 +254,9 @@ namespace TDSProtocol
 
 		#region Nonce
 
-		private byte[] _nonce;
+		private byte[]? _nonce;
 
-		public byte[] Nonce
+		public byte[]? Nonce
 		{
 			get => _nonce;
 			set
@@ -281,7 +272,7 @@ namespace TDSProtocol
 
 		#region SslPayload
 
-		public byte[] SslPayload
+		public byte[]? SslPayload
 		{
 			get => Payload;
 			set => Payload = value;
@@ -458,8 +449,7 @@ namespace TDSProtocol
 								MessageType,
 								Payload);
 						if (o.Length > 6)
-							log.InfoFormat("Additional data in PRELOGIN version option, length was {0}, expected 6",
-							               o.Length);
+							log.Information("Additional data in PRELOGIN version option, length was {Length}, expected 6", o.Length);
 						var version = br.ReadBigEndianUInt32();
 						var subBuild = br.ReadUInt16();
 						_version = new VersionInfo {Version = version, SubBuild = subBuild};
@@ -470,8 +460,7 @@ namespace TDSProtocol
 							                                     MessageType,
 							                                     Payload);
 						if (o.Length > 1)
-							log.InfoFormat("Additional data in PRELOGIN encryption option, length was {0}, expected 1",
-							               o.Length);
+							log.Information("Additional data in PRELOGIN encryption option, length was {Length}, expected 1", o.Length);
 						_encryption = (EncryptionEnum)br.ReadByte();
 						break;
 					case OptionToken.InstOpt:
@@ -488,9 +477,7 @@ namespace TDSProtocol
 									MessageType,
 									Payload);
 							if (o.Length > 4)
-								log.InfoFormat(
-									"Additional data in PRELOGIN ThreadId option, length was {0}, expected 4",
-									o.Length);
+								log.Information("Additional data in PRELOGIN ThreadId option, length was {Length}, expected 4", o.Length);
 							_threadId = br.ReadUInt32();
 						}
 
@@ -499,8 +486,7 @@ namespace TDSProtocol
 						if (o.Length < 1)
 							throw new TDSInvalidMessageException("MARS option contained no data", MessageType, Payload);
 						if (o.Length > 1)
-							log.InfoFormat("Additional data in PRELOGIN MARS option, length was {0}, expected 1",
-							               o.Length);
+							log.Information("Additional data in PRELOGIN MARS option, length was {Length}, expected 1", o.Length);
 						_mars = (MarsEnum)br.ReadByte();
 						break;
 					case OptionToken.TraceId:
@@ -512,8 +498,7 @@ namespace TDSProtocol
 								MessageType,
 								Payload);
 						if (o.Length > 36)
-							log.InfoFormat("Additional data in PRELOGIN TraceId option, length was {0}, expected 36",
-							               o.Length);
+							log.Information("Additional data in PRELOGIN TraceId option, length was {Length}, expected 36", o.Length);
 						var connId = new Guid(br.ReadBytes(16));
 						var activityId = br.ReadBytes(20);
 						_traceId = new TraceIdData {ConnId = connId, ActivityId = activityId};
@@ -524,9 +509,7 @@ namespace TDSProtocol
 							                                     MessageType,
 							                                     Payload);
 						if (o.Length > 1)
-							log.InfoFormat(
-								"Additional data in PRELOGIN FedAuthRequired option, length was {0}, expected 1",
-								o.Length);
+							log.Information("Additional data in PRELOGIN FedAuthRequired option, length was {Length}, expected 1", o.Length);
 						_fedAuthRequired = (FedAuthRequiredEnum)br.ReadByte();
 						break;
 					case OptionToken.Nonce:
@@ -536,15 +519,11 @@ namespace TDSProtocol
 								MessageType,
 								Payload);
 						if (o.Length > 32)
-							log.InfoFormat("Additional data in PRELOGIN Nonce option, length was {0}, expected 32",
-							               o.Length);
+							log.Information("Additional data in PRELOGIN Nonce option, length was {Length}, expected 32", o.Length);
 						_nonce = br.ReadBytes(32);
 						break;
 					default:
-						log.InfoFormat(
-							"Ignoring unknown PRELOGIN option {0} with data {1}",
-							o.Token,
-							string.Join(" ", br.ReadBytes(o.Length).Select(b => b.ToString("X2"))));
+						log.Information("Ignoring unknown PRELOGIN option {Token} with data {Data}", o.Token, string.Join(" ", br.ReadBytes(o.Length).Select(b => b.ToString("X2"))));
 						break;
 					}
 				}

@@ -259,4 +259,5 @@ ModelManifest.xml
 
 # Agent scratch space (captures, probes, temporary files)
 /scratch/
+.scratch/
 /src/scratch/

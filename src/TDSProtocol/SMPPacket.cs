@@ -3,19 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public class SMPPacket
 	{
-		#region Log4Net
 
-		static readonly log4net.ILog log =
-			log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-
-		#endregion
 
 		protected const int HeaderLength = 16;
 
@@ -72,10 +65,10 @@ namespace TDSProtocol
 
 		public static SMPPacket ReadFromStream(Stream stream, bool readPacketType, SmpPacketType? packetType)
 		{
-			return ReadFromStreamAsync(stream, readPacketType, packetType).Result;
+			return ReadFromStreamAsync(stream, readPacketType, packetType).Result!;
 		}
 
-		public static async Task<SMPPacket> ReadFromStreamAsync(Stream stream,
+		public static async Task<SMPPacket?> ReadFromStreamAsync(Stream stream,
 		                                                        bool readPacketType,
 		                                                        SmpPacketType? packetType)
 		{
@@ -99,7 +92,7 @@ namespace TDSProtocol
 			}
 			else
 			{
-				header[0] = (byte)packetType.Value;
+				header[0] = (byte)packetType.GetValueOrDefault();
 				packetBytesRead = 1;
 			}
 

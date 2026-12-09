@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Configuration;
 using System.Linq;
+using Serilog;
 
 namespace TDSProxy
 {
@@ -13,9 +14,7 @@ namespace TDSProxy
 	/// </summary>
 	public sealed class TDSProxyService : IDisposable
 	{
-		#region Log4Net
-		static readonly log4net.ILog log = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-		#endregion
+		static readonly ILogger log = Log.ForContext<TDSProxyService>();
 
 		public static bool VerboseLogging { get; private set; }
 		public static bool VerboseLoggingInWrapper { get; private set; }
@@ -28,7 +27,7 @@ namespace TDSProxy
 
 		private bool _stopRequested;
 
-		private static Configuration.TdsProxySection _configuration;
+		private static Configuration.TdsProxySection? _configuration;
 		// ReSharper disable once MemberCanBePrivate.Global
 		public static Configuration.TdsProxySection Configuration
 		{
@@ -37,29 +36,43 @@ namespace TDSProxy
 				if (null == _configuration)
 					try
 					{
-						_configuration = (Configuration.TdsProxySection)ConfigurationManager.GetSection("tdsProxy");
+						// GetSection returns null when the section is absent, so validate instead of returning a
+						// null that every caller would dereference.
+						_configuration = ConfigurationManager.GetSection("tdsProxy") as Configuration.TdsProxySection;
+						if (null == _configuration)
+							throw new ConfigurationErrorsException("The tdsProxy configuration section is missing or not a tdsProxy section.");
 					}
 					catch (Exception e)
 					{
-						log.Error("Error reading configuration", e);
+						log.Error(e, "Error reading configuration");
 						throw;
 					}
 				return _configuration;
 			}
 		}
 
-		public void Start(string[] args)
+		/// <summary>
+		/// Applies the command-line switches and starts the service. Listeners are read from the
+		/// <c>tdsProxy</c> section of the application configuration file.
+		/// </summary>
+		public void Start(string[] args) => Start(args, startConfiguredListeners: true);
+
+		/// <summary>
+		/// Starts the service. Pass <paramref name="startConfiguredListeners"/> as false when the host
+		/// owns the listeners -- for example a server that reads its targets from <c>appsettings.json</c>
+		/// and constructs the <see cref="TDSListener"/> instances itself rather than through
+		/// <c>ConfigurationManager</c>.
+		/// </summary>
+		public void Start(string[] args, bool startConfiguredListeners)
 		{
 			// NOTE: ServicePointManager.SecurityProtocol used to be logged here, but it is obsolete on
 			// modern .NET and no longer influences SslStream: TLS protocol versions are negotiated per
 			// connection (see the "Established ... session" log line in TDSConnection).
-			log.InfoFormat(
-				"\r\n-----------------\r\nService Starting on {0}.\r\n-----------------\r\n",
-				AppContext.TargetFrameworkName);
+			log.Information("\r\n-----------------\r\nService Starting on {TargetFrameworkName}.\r\n-----------------\r\n", AppContext.TargetFrameworkName);
 
 			if (args.Any(a => string.Equals(a, "debug", StringComparison.OrdinalIgnoreCase)))
 			{
-				log.Info("Calling Debugger.Break()");
+				log.Information("Calling Debugger.Break()");
 				System.Diagnostics.Debugger.Break();
 			}
 
@@ -89,19 +102,32 @@ namespace TDSProxy
 
 			_stopRequested = false;
 
-			StartListeners();
+			if (startConfiguredListeners)
+			{
+				try
+				{
+					StartListeners();
+				}
+				catch (ConfigurationErrorsException e)
+				{
+					// A host that supplies its own listeners has no tdsProxy section; only fail when we
+					// were actually asked to start the configured ones.
+					log.Fatal(e, "Unable to start the listeners from the tdsProxy configuration section.");
+					throw;
+				}
+			}
 
-			log.Info("TDSProxyService initialization complete.");
+			log.Information("TDSProxyService initialization complete.");
 		}
 
 		public void Stop()
 		{
-			log.Info("Stopping TDSProxyService");
+			log.Information("Stopping TDSProxyService");
 			LogStats();
 			_stopRequested = true;
 			StopListeners();
 			OnStopping(EventArgs.Empty);
-			log.Info("\r\n----------------\r\nService stopped.\r\n----------------\r\n");
+			log.Information("\r\n----------------\r\nService stopped.\r\n----------------\r\n");
 		}
 
 		public void Dispose() => Stop();
@@ -111,12 +137,12 @@ namespace TDSProxy
 		public void Pause()
 		{
 			StopListeners();
-			log.Info("Service paused.");
+			log.Information("Service paused.");
 		}
 
 		public void Continue()
 		{
-			log.Info("Resuming service.");
+			log.Information("Resuming service.");
 			RefreshConfiguration();
 			StartListeners();
 		}
@@ -139,7 +165,7 @@ namespace TDSProxy
 			}
 		}
 
-		public event EventHandler Stopping;
+		public event EventHandler? Stopping;
 
 		private void OnStopping(EventArgs e) => Stopping?.Invoke(this, e);
 
@@ -169,11 +195,7 @@ namespace TDSProxy
 
 		private void LogStats()
 		{
-			log.InfoFormat(
-				"{0} active connections ({1} connections started since last restart, {2} connections collected without being closed first)",
-				TDSConnection.ActiveConnectionCount,
-				TDSConnection.TotalConnections,
-				TDSConnection.UnclosedCollections);
+			log.Information("{ActiveConnectionCount} active connections ({TotalConnections} connections started since last restart, {UnclosedCollections} connections collected without being closed first)", TDSConnection.ActiveConnectionCount, TDSConnection.TotalConnections, TDSConnection.UnclosedCollections);
 		}
 
 		internal void AddListener(TDSListener listener)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
-using log4net.Config;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SampleAuthenticator;
 using TDSProtocol;
@@ -29,14 +28,6 @@ namespace TDSProxyTests
 		private const ushort PacketSize = 4096;
 		private const string Tds80ApplicationProtocol = "tds/8.0";
 
-		[ClassInitialize]
-		public static void ClassInitialize(TestContext testContext)
-		{
-			var logConfig = new FileInfo(Path.Combine(AppContext.BaseDirectory, "log4net.config"));
-			if (logConfig.Exists)
-				XmlConfigurator.Configure(logConfig);
-		}
-
 		[TestMethod]
 		public async Task TestStrictClientStartsWithTlsAndSkipsPreloginHandshake()
 		{
@@ -47,7 +38,7 @@ namespace TDSProxyTests
 
 			using var service = new TDSProxyService();
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Optional);
-			await LoginAsStrictClientAsync(listener.LocalEndPoint.Port);
+			await LoginAsStrictClientAsync(GetLocalEndPoint(listener).Port);
 
 			var received = await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
 			Assert.IsTrue(capture.Messages.Any(message => message.Contains("opened with a TLS ClientHello")),
@@ -68,7 +59,7 @@ namespace TDSProxyTests
 
 			using var service = new TDSProxyService();
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Optional);
-			await LoginAsTds7ClientAsync(listener.LocalEndPoint.Port);
+			await LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port);
 
 			var received = await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
 			Assert.IsFalse(capture.Messages.Any(message => message.Contains("opened with a TLS ClientHello")),
@@ -88,7 +79,11 @@ namespace TDSProxyTests
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Optional,
 				requireClientTds8: true);
 
-			await Assert.ThrowsExactlyAsync<EndOfStreamException>(() => LoginAsTds7ClientAsync(listener.LocalEndPoint.Port));
+			// A rejected client must see an orderly end of stream, not a connection reset: the proxy
+			// shuts its send side down before closing, so the FIN (not RST) reaches the client. That is
+			// what a real SQL client reports as "the server closed the connection"; a reset surfaces as
+			// "An existing connection was forcibly closed by the remote host" and is a proxy bug.
+			await Assert.ThrowsExactlyAsync<EndOfStreamException>(() => LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port));
 			Assert.IsTrue(capture.Messages.Any(message => message.Contains("requireClientTds8 is set")),
 				"The proxy did not log the requireClientTds8 rejection.");
 		}
@@ -106,7 +101,7 @@ namespace TDSProxyTests
 
 			try
 			{
-				await LoginAsStrictClientAsync(listener.LocalEndPoint.Port, offerAlpn: false);
+				await LoginAsStrictClientAsync(GetLocalEndPoint(listener).Port, offerAlpn: false);
 				Assert.Fail("A strict client without the tds/8.0 ALPN protocol must be rejected when requireClientTds8 is set.");
 			}
 			catch (AuthenticationException)
@@ -129,7 +124,7 @@ namespace TDSProxyTests
 
 			using var service = new TDSProxyService();
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Strict);
-			await LoginAsTds7ClientAsync(listener.LocalEndPoint.Port);
+			await LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port);
 
 			var received = await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
 			Assert.IsTrue(capture.Messages.Any(message => message.Contains("Established TDS 8.0 strict TLS session with server")),
@@ -149,7 +144,7 @@ namespace TDSProxyTests
 
 			using var service = new TDSProxyService();
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Mandatory);
-			await LoginAsTds7ClientAsync(listener.LocalEndPoint.Port);
+			await LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port);
 
 			var received = await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
 			Assert.IsTrue(capture.Messages.Any(message => message.Contains("Established TDS 7.x TLS session with server")),
@@ -172,7 +167,7 @@ namespace TDSProxyTests
 
 			using var service = new TDSProxyService();
 			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Mandatory);
-			await LoginAsTds7ClientAsync(listener.LocalEndPoint.Port);
+			await LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port);
 
 			var received = await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
 			Assert.AreEqual(TDSPreLoginMessage.EncryptionEnum.On, received.PreLogin.Encryption,
@@ -182,6 +177,62 @@ namespace TDSProxyTests
 				"The proxy did not accept the server's Required response.");
 			Assert.IsTrue(capture.Messages.Any(message => message.Contains("Established TDS 7.x TLS session with server")),
 				"The proxy did not complete the tunnelled TLS handshake with the server leg.");
+		}
+
+		/// <summary>
+		/// The issue #3 requirement: a client connection is logged with metadata only (endpoints, target
+		/// name, times and lifetime) and never with credentials, so operators can account for connections
+		/// without collecting sensitive data.
+		/// </summary>
+		[TestMethod]
+		public async Task TestConnectionOpenAndCloseLogMetadataOnly()
+		{
+			using var capture = new LogCapture();
+			using var certificate = TestCertificate.CreateServerCertificate();
+			await using var server = new FakeTdsServer(TDSPreLoginMessage.EncryptionEnum.NotSupported);
+			var serverTask = server.ServeAsync();
+
+			using var service = new TDSProxyService();
+			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Optional);
+			await LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port);
+
+			await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+			var open = capture.Messages.SingleOrDefault(m => m.Contains("logged in after"));
+			Assert.IsNotNull(open, "The proxy did not log the connection open line.");
+			StringAssert.Contains(open, "fake", "The open line must name the target the listener serves.");
+			StringAssert.Contains(open, "client TDS");
+
+			// The fake server leaves its side of the connection open, so the proxy only notices the
+			// disconnect once the service is stopped; that shutdown is what emits the close line.
+			service.Stop();
+
+			var close = await WaitForLogAsync(capture, "closed after");
+			StringAssert.Contains(close, "ms", "The close line must report the lifetime.");
+
+			// Credentials must never reach the log, even though the fake client sent them in LOGIN7.
+			const string password = "fake-password";
+			Assert.IsFalse(capture.Messages.Any(m => m.Contains(password)),
+				"A credential appeared in the log; connection logging must be metadata only.");
+		}
+
+		/// <summary>
+		/// Polls the capture until a line containing <paramref name="fragment"/> appears. Connection teardown
+		/// runs on the proxy's own thread, so the close line is never guaranteed to be there the moment the
+		/// client's socket closes.
+		/// </summary>
+		private static async Task<string> WaitForLogAsync(LogCapture capture, string fragment)
+		{
+			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+			while (DateTime.UtcNow < deadline)
+			{
+				var match = capture.Messages.FirstOrDefault(message => message.Contains(fragment));
+				if (match != null)
+					return match;
+				await Task.Delay(50);
+			}
+
+			throw new AssertFailedException($"The proxy never logged a line containing '{fragment}'.");
 		}
 
 		private static TDSListener CreateListener(TDSProxyService service, X509Certificate2 certificate, int forwardToPort,
@@ -204,13 +255,21 @@ namespace TDSProxyTests
 			{
 				Name = "fake",
 				Dll = typeof(SampleAuthenticator.SampleAuthenticator).Assembly.Location,
-				Class = typeof(SampleAuthenticator.SampleAuthenticator).FullName
+				Class = typeof(SampleAuthenticator.SampleAuthenticator).FullName ?? string.Empty
 			});
 
 			var listener = new TDSListener(service, configuration, certificate);
-			Assert.IsNotNull(listener.LocalEndPoint, "The proxy listener did not start; see the test output for the logged error.");
+			_ = GetLocalEndPoint(listener);
 			return listener;
 		}
+
+		/// <summary>
+		/// Fails the test with a useful message when the listener could not start, instead of throwing a
+		/// bare <see cref="NullReferenceException"/> from the first use of the port.
+		/// </summary>
+		private static IPEndPoint GetLocalEndPoint(TDSListener listener) =>
+			listener.LocalEndPoint ??
+			throw new AssertFailedException("The proxy listener did not start; see the test output for the logged error.");
 
 		/// <summary>TDS 8.0: TLS first, with ALPN, then PRELOGIN and LOGIN7 inside the TLS session.</summary>
 		private static async Task LoginAsStrictClientAsync(int port, bool offerAlpn = true)
@@ -296,7 +355,8 @@ namespace TDSProxyTests
 		private static async Task<TDSMessage> ReadMessageAsync(Stream stream)
 		{
 			var packets = await TDSPacket.ReadAsync(stream);
-			return TDSMessage.FromPackets(packets);
+			return TDSMessage.FromPackets(packets) ??
+			       throw new AssertFailedException("The fake server sent no complete TDS message.");
 		}
 
 		/// <summary>
@@ -306,7 +366,9 @@ namespace TDSProxyTests
 		private static async Task<TDSPreLoginMessage> ReadPreLoginResponseAsync(Stream stream)
 		{
 			var packets = await TDSPacket.ReadAsync(stream);
-			return (TDSPreLoginMessage)TDSMessage.FromPackets(packets, TDSMessageType.PreLogin);
+			var message = TDSMessage.FromPackets(packets, TDSMessageType.PreLogin) ??
+			              throw new AssertFailedException("The fake server sent no PRELOGIN response.");
+			return (TDSPreLoginMessage)message;
 		}
 
 		private static void AssertLoginAck(TDSMessage message)
@@ -327,11 +389,11 @@ namespace TDSProxyTests
 			private readonly TcpListener _listener;
 			private readonly TDSPreLoginMessage.EncryptionEnum _responseEncryption;
 			private readonly bool _strictServer;
-			private readonly X509Certificate2 _certificate;
-			private TcpClient _client;
+			private readonly X509Certificate2? _certificate;
+			private TcpClient? _client;
 
 			public FakeTdsServer(TDSPreLoginMessage.EncryptionEnum responseEncryption, bool strictServer = false,
-			                     X509Certificate2 certificate = null)
+			                     X509Certificate2? certificate = null)
 			{
 				_responseEncryption = responseEncryption;
 				_strictServer = strictServer;
@@ -344,8 +406,9 @@ namespace TDSProxyTests
 
 			public async Task<ReceivedLogin> ServeAsync()
 			{
-				_client = await _listener.AcceptTcpClientAsync();
-				Stream stream = _client.GetStream();
+				var client = await _listener.AcceptTcpClientAsync();
+				_client = client;
+				Stream stream = client.GetStream();
 				if (_strictServer)
 				{
 					var ssl = new SslStream(stream, false, (sender, certificate, chain, errors) => true);

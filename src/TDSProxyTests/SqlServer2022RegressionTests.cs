@@ -16,7 +16,8 @@ namespace TDSProxyTests
 	{
 		private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-latest";
 
-		private static SqlServerIntegrationHarness _harness;
+		// Assigned by ClassInitialize before any test runs; null only if the class failed to initialize.
+		private static SqlServerIntegrationHarness _harness = null!;
 
 		[ClassInitialize]
 		public static async Task ClassInitialize(TestContext testContext)

@@ -1,0 +1,70 @@
+# Docker based testing: a SQL Server to proxy to, and the proxy in front of it.
+# The proxy certificate is generated once by `docker compose up` through the init service below,
+# so the file needs no committed private key.
+services:
+  certificate:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    # Write straight into the shared volume; the relative output paths below land in /certs.
+    working_dir: /certs
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        # Self-signed certificate for the client leg, valid for the container host name clients use.
+        openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+          -keyout proxy.key -out proxy.crt \
+          -subj "/CN=tdsproxy" \
+          -addext "subjectAltName=DNS:tdsproxy,DNS:localhost,IP:127.0.0.1"
+        openssl pkcs12 -export -out proxy.pfx -inkey proxy.key -in proxy.crt -passout pass:
+        # The proxy runs as a non-root user (uid 1001), so the volume contents must be readable by it.
+        chmod 0644 proxy.key proxy.crt proxy.pfx
+    volumes:
+      - certs:/certs
+    environment:
+      # Only used to keep the command's working directory writable inside the volume.
+      - HOME=/tmp
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=YourStrong!Passw0rd
+      - MSSQL_PID=Developer
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  tdsproxy:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    depends_on:
+      certificate:
+        condition: service_completed_successfully
+      sqlserver:
+        condition: service_healthy
+    ports:
+      # Host clients connect here; 11433 avoids clashing with a local SQL Server on 1433.
+      - "11433:1433"
+    environment:
+      # Environment variables override appsettings.json, which keeps the image usable unchanged.
+      - TDSPROXY_Proxy__Targets__0__ForwardToHost=sqlserver
+      - TDSPROXY_Proxy__Targets__0__ForwardToPort=1433
+      - TDSPROXY_Proxy__ClientConnection__CertificatePath=/certs/proxy.pfx
+      - TDSPROXY_Proxy__ClientConnection__CertificatePassword=
+      - TDSPROXY_Proxy__Targets__0__Name=sqlserver
+      - TDSPROXY_Proxy__Targets__0__ServerEncryption=mandatory
+      - TDSPROXY_Proxy__ClientConnection__Authenticators__0__Name=sample
+      - TDSPROXY_Proxy__ClientConnection__Authenticators__0__Dll=/app/plugins/SampleAuthenticator.dll
+      - TDSPROXY_Proxy__ClientConnection__Authenticators__0__Class=SampleAuthenticator.SampleAuthenticator
+      # The certificate is self-signed, so the server leg has to accept it.
+      - TDSPROXY_Proxy__Targets__0__ServerTrustCertificate=true
+    volumes:
+      - certs:/certs:ro
+    stop_grace_period: 30s
+
+volumes:
+  certs:

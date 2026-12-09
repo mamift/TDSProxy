@@ -4,17 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Security.Authentication;
 using System.Threading.Tasks;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[PublicAPI]
 	public class SSLPacket
 	{
-		#region Log4Net
-		static readonly log4net.ILog log = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-		#endregion
-
 		protected const int HeaderLength = 5;
 
 		private static readonly Dictionary<int, SslProtocols> ProtocolVersionNumbers = new Dictionary<int, SslProtocols>
@@ -75,7 +69,7 @@ namespace TDSProtocol
 			}
 		}
 
-		public static async Task<SSLPacket> ReadFromStreamAsync(Stream stream, bool readPacketType, SslPacketType? packetType = null)
+		public static async Task<SSLPacket?> ReadFromStreamAsync(Stream stream, bool readPacketType, SslPacketType? packetType = null)
 		{
 			if ((!readPacketType) && (!packetType.HasValue))
 				throw new ArgumentException("packetType must be specified if readPacketType is false.");
@@ -94,7 +88,7 @@ namespace TDSProtocol
 			}
 			else
 			{
-				header[0] = (byte)packetType.Value;
+				header[0] = (byte)packetType.GetValueOrDefault();
 				headerBytesRead = 1;
 			}
 			if (packetType.HasValue && (byte)packetType.Value != header[0])

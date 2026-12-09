@@ -1,9 +1,8 @@
 ﻿using System;
-using JetBrains.Annotations;
 
 namespace TDSProtocol
 {
-	[Flags, PublicAPI]
+	[Flags]
 	public enum TDSStatus : byte
 	{
 		Normal = 0,
