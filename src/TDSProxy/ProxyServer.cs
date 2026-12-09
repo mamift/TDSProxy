@@ -30,6 +30,23 @@ namespace TDSProxy
 		{
 			if (options == null)
 				throw new ArgumentNullException(nameof(options));
+
+			var certificate = ProxyCertificateLoader.Load(options.ClientConnection);
+			_certificates.Add(certificate);
+			Start(options, certificate);
+		}
+
+		/// <summary>
+		/// Starts using an already-loaded client-leg certificate. The caller keeps ownership: the
+		/// certificate is not disposed by <see cref="Stop"/>, which keeps the in-memory certificates used
+		/// by tests alive for the life of the test class.
+		/// </summary>
+		public void Start(ProxyServerOptions options, X509Certificate2 certificate)
+		{
+			if (options == null)
+				throw new ArgumentNullException(nameof(options));
+			if (certificate == null)
+				throw new ArgumentNullException(nameof(certificate));
 			if (_started)
 				throw new InvalidOperationException("The proxy server has already been started.");
 			_started = true;
@@ -39,9 +56,6 @@ namespace TDSProxy
 			// Listeners are supplied by this class, so the service must not go looking for a tdsProxy
 			// section in an application configuration file that this host never uses.
 			_service.Start(Array.Empty<string>(), startConfiguredListeners: false);
-
-			var certificate = ProxyCertificateLoader.Load(options.ClientConnection);
-			_certificates.Add(certificate);
 
 			foreach (var target in options.Targets)
 				_listeners.Add(CreateListener(options.ClientConnection, target, certificate));

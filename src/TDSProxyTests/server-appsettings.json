@@ -1,0 +1,36 @@
+{
+	"Proxy": {
+		"ClientConnection": {
+			"ListenOnPort": 1434,
+			"CertificatePath": "/certs/proxy.pfx",
+			"CertificatePassword": "cert-password",
+			"RequireClientTds8": true,
+			"AllowUnencryptedConnections": false,
+			"Authenticators": [
+				{
+					"Name": "sample",
+					"Dll": "SampleAuthenticator.dll",
+					"Class": "SampleAuthenticator.SampleAuthenticator"
+				}
+			]
+		},
+		"Targets": [
+			{
+				"Name": "sql-strict",
+				"ForwardToHost": "sqlserver-strict",
+				"ForwardToPort": 1433,
+				"ServerEncryption": "Strict",
+				"ServerTrustCertificate": false,
+				"ServerHostNameInCertificate": "sqlserver-strict.example.com"
+			},
+			{
+				"Name": "sql-optional",
+				"ForwardToHost": "sqlserver-optional",
+				"ForwardToPort": 1433,
+				"ServerEncryption": "Optional",
+				"ServerTrustCertificate": true,
+				"ListenOnPort": 1445
+			}
+		]
+	}
+}

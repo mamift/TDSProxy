@@ -1,6 +1,6 @@
 # Open GitHub issues: dependency removal and a default server project
 
-Tracks work on the two open GitHub issues at the time of writing:
+Both issues are complete on branch `feature/server-app`; this document remains as the record of what was done and how it was verified. The two open GitHub issues at the time of writing were:
 
 - [#2 Remove the following nuget dependencies](https://github.com/mamift/TDSProxy/issues/2) — replace log4net with Serilog; remove JetBrains.Annotations, delete its source, and turn on nullable reference types plus static null checking solution wide.
 - [#3 Add a new proxy server project](https://github.com/mamift/TDSProxy/issues/3) — a default server implementation that reads its SQL Server targets and client connection settings from a configuration file, ships in a container for docker-based testing, and logs client connection metadata and timings.
@@ -27,13 +27,13 @@ Work happens on branch `feature/server-app`, on top of the merged `feature/moder
 
 ## Issue #3 — a default server project
 
-- [ ] New `src/TDSProxy.Server` project (generic host) that is the default way to run the proxy.
-- [ ] `appsettings.json` describing target SQL servers (host, port, server-leg encryption, certificate trust) as a list of listeners.
-- [ ] Client connection settings (bind address/port, client-leg certificate, `requireClientTds8`, allowed encryption) also driven by configuration.
-- [ ] Client connection logging with metadata only: remote endpoint, listener name, open time, close time, lifetime, outcome.
-- [ ] `Dockerfile` plus a compose file for docker-based testing against SQL Server containers.
-- [ ] Tests covering configuration binding and the open/close metadata log.
-- [ ] README and `PROJECT_STATE.md` updates.
+- [x] New `src/TDSProxy.Server` project (generic host) that is the default way to run the proxy.
+- [x] `appsettings.json` describing target SQL servers (host, port, server-leg encryption, certificate trust) as a list of listeners.
+- [x] Client connection settings (bind address/port, client-leg certificate, `requireClientTds8`, allowed encryption) also driven by configuration.
+- [x] Client connection logging with metadata only: remote endpoint, listener name, open time, close time, lifetime, outcome.
+- [x] `Dockerfile` plus a compose file for docker-based testing against SQL Server containers.
+- [x] Tests covering configuration binding and the open/close metadata log.
+- [x] README and `PROJECT_STATE.md` updates.
 
 ## Order of work
 

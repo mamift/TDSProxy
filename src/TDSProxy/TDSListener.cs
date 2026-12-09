@@ -134,7 +134,9 @@ namespace TDSProxy
 
 			_service.AddListener(this);
 
-			log.Information("Listening on {BindToEP} and forwarding to {ForwardTo} (SSL cert DN {Subject}; expires {Expires} serial {Serial}; authenticators {Authenticators})", bindToEP, ForwardTo, loadedCertificate.Subject, loadedCertificate.GetSerialNumberString(), string.Join(", ", from a in Authenticators select a.GetType().FullName), loadedCertificate.GetExpirationDateString());
+			log.Information("Listening on {BindToEP} and forwarding to {ForwardTo} (SSL cert DN {Subject}; expires {Expires}; serial {Serial}; authenticators {Authenticators})",
+				bindToEP, ForwardTo, loadedCertificate.Subject, loadedCertificate.GetExpirationDateString(),
+				loadedCertificate.GetSerialNumberString(), string.Join(", ", from a in Authenticators select a.GetType().FullName));
 		}
 
 		//public IAuthenticator Authenticator { get; private set; }

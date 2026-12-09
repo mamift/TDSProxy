@@ -33,4 +33,18 @@
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!--
+    TDSProxy is both a library and the Windows service host, so its appsettings.json flows into this
+    project's publish output through the project reference and collides with our own file of the same
+    name (NETSDK1152). Only this application's configuration is meaningful here, so drop the inherited
+    one. The service keeps its own copy when it is published directly.
+  -->
+  <Target Name="KeepOnlyServerAppSettings" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish
+        Remove="@(ResolvedFileToPublish)"
+        Condition="'%(Filename)%(Extension)' == 'appsettings.json' AND !$([System.String]::Copy('%(FullPath)').Contains('TDSProxy.Server/'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>

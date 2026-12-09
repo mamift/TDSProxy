@@ -175,6 +175,62 @@ namespace TDSProxyTests
 				"The proxy did not complete the tunnelled TLS handshake with the server leg.");
 		}
 
+		/// <summary>
+		/// The issue #3 requirement: a client connection is logged with metadata only (endpoints, target
+		/// name, times and lifetime) and never with credentials, so operators can account for connections
+		/// without collecting sensitive data.
+		/// </summary>
+		[TestMethod]
+		public async Task TestConnectionOpenAndCloseLogMetadataOnly()
+		{
+			using var capture = new LogCapture();
+			using var certificate = TestCertificate.CreateServerCertificate();
+			await using var server = new FakeTdsServer(TDSPreLoginMessage.EncryptionEnum.NotSupported);
+			var serverTask = server.ServeAsync();
+
+			using var service = new TDSProxyService();
+			using var listener = CreateListener(service, certificate, server.Port, ServerEncryptionMode.Optional);
+			await LoginAsTds7ClientAsync(GetLocalEndPoint(listener).Port);
+
+			await serverTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+			var open = capture.Messages.SingleOrDefault(m => m.Contains("logged in after"));
+			Assert.IsNotNull(open, "The proxy did not log the connection open line.");
+			StringAssert.Contains(open, "fake", "The open line must name the target the listener serves.");
+			StringAssert.Contains(open, "client TDS");
+
+			// The fake server leaves its side of the connection open, so the proxy only notices the
+			// disconnect once the service is stopped; that shutdown is what emits the close line.
+			service.Stop();
+
+			var close = await WaitForLogAsync(capture, "closed after");
+			StringAssert.Contains(close, "ms", "The close line must report the lifetime.");
+
+			// Credentials must never reach the log, even though the fake client sent them in LOGIN7.
+			const string password = "fake-password";
+			Assert.IsFalse(capture.Messages.Any(m => m.Contains(password)),
+				"A credential appeared in the log; connection logging must be metadata only.");
+		}
+
+		/// <summary>
+		/// Polls the capture until a line containing <paramref name="fragment"/> appears. Connection teardown
+		/// runs on the proxy's own thread, so the close line is never guaranteed to be there the moment the
+		/// client's socket closes.
+		/// </summary>
+		private static async Task<string> WaitForLogAsync(LogCapture capture, string fragment)
+		{
+			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+			while (DateTime.UtcNow < deadline)
+			{
+				var match = capture.Messages.FirstOrDefault(message => message.Contains(fragment));
+				if (match != null)
+					return match;
+				await Task.Delay(50);
+			}
+
+			throw new AssertFailedException($"The proxy never logged a line containing '{fragment}'.");
+		}
+
 		private static TDSListener CreateListener(TDSProxyService service, X509Certificate2 certificate, int forwardToPort,
 		                                          ServerEncryptionMode serverEncryption, bool requireClientTds8 = false)
 		{
