@@ -12,6 +12,9 @@ listener with `serverEncryption`: `optional` (default, plaintext TDS 7.x), `mand
 negotiated through PRELOGIN) or `strict` (TDS 8.0, TLS with ALPN `tds/8.0` before PRELOGIN). Either leg
 can be strict independently of the other.
 
+The proxy's own version is stamped once in `Version.props` at the repository root (`0.9.0`) and applied
+to every project by `Directory.Build.props`; it describes the build, not the TDS version it speaks.
+
 What it *is* coupled to is not the server version but the shape of the **login response**. See
 [The login response is the real constraint](#the-login-response-is-the-real-constraint).
 

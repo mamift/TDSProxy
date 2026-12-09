@@ -13,9 +13,6 @@
     <Title>TDSProxy</Title>
     <Description>SQL Server TDS protocol proxy</Description>
     <Copyright>Copyright © Tech Software LLC, 2014-2020</Copyright>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
     <!-- ServiceBase.Run in Program.cs is Windows-only; that call site is guarded with OperatingSystem.IsWindows() -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
