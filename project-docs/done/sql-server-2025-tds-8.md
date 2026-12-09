@@ -2,7 +2,7 @@
 
 Findings from desk research (Microsoft Open Specifications, SQL Server docs, third-party protocol implementations), code tracing against commit `d7cc7cc`, and a live Phase 0 capture against a dockerised SQL Server 2025 CU11 instance (`17.0.5065.9`) using Microsoft ODBC Driver 18.7 and `sqlcmd -N s`. Items marked ⚠️ were third-party-sourced before the capture; the Phase 0 results below now supersede them.
 
-Companion document: [SQL Server / TDS version support](sql-server-version-support.md), which covers the version behaviour of the proxy as it exists today.
+Companion document: [the repository README](../../README.md), which covers the version behaviour of the proxy as it exists today.
 
 ## Verdict
 
@@ -13,7 +13,7 @@ Companion document: [SQL Server / TDS version support](sql-server-version-suppor
 
 ## Implementation status
 
-Progress is tracked in [project-docs/done/tds8-implementation.md](../project-docs/done/tds8-implementation.md).
+Progress is tracked in [tds8-implementation.md](tds8-implementation.md).
 
 - [x] Phase 0 — verify the wire facts against a live strict instance (dockerised SQL Server 2025 CU11, `network.forcestrict=1`, ODBC Driver 18.7 `sqlcmd -N s`; see [Phase 0 results](#phase-0-results-live-sql-server-2025))
 - [x] Phase 1 — separate transport from protocol (client leg)
@@ -28,8 +28,8 @@ Progress is tracked in [project-docs/done/tds8-implementation.md](../project-doc
   - [x] ODBC Driver 18.7 tunnelled-handshake tests (the container's `sqlcmd`) against both SQL Server 2022 and 2025.
   - [x] ODBC Driver 18.7 strict-mode logins (`sqlcmd -N s`) through strict and plaintext server legs on SQL Server 2025, with certificate validation against the proxy's generated certificate.
   - [x] `serverEncryption="mandatory"` against a Testcontainers SQL Server 2022 instance with `Force Encryption = Yes`, plus the rejection path when the server leg is `optional`.
-  - [x] Performance benchmark of the two-TLS-leg hot paths (`src/TDSProxyBenchmarks`, results in [project-docs/benchmarks/tds8-tls-2026-12-08.md](../project-docs/benchmarks/tds8-tls-2026-12-08.md)); `serverEncryption="optional"` remains the default.
-  - [x] Concurrent-client scalability benchmark (`--concurrency 1,2,4,8`, results in [project-docs/benchmarks/tds8-scalability-2026-12-08.md](../project-docs/benchmarks/tds8-scalability-2026-12-08.md)): about 4.1x at eight OLTP clients, within 6% across TLS modes; bulk throughput is capped by the 2-vCPU SQL Server container.
+  - [x] Performance benchmark of the two-TLS-leg hot paths (`src/TDSProxyBenchmarks`, results in [project-docs/benchmarks/tds8-tls-2026-12-08.md](../benchmarks/tds8-tls-2026-12-08.md)); `serverEncryption="optional"` remains the default.
+  - [x] Concurrent-client scalability benchmark (`--concurrency 1,2,4,8`, results in [project-docs/benchmarks/tds8-scalability-2026-12-08.md](../benchmarks/tds8-scalability-2026-12-08.md)): about 4.1x at eight OLTP clients, within 6% across TLS modes; bulk throughput is capped by the 2-vCPU SQL Server container.
 
 ## Findings
 
@@ -174,7 +174,7 @@ At the end of Phase 2 a strict client can authenticate through the proxy while t
 * In `mandatory`, use classic TLS-after-PRELOGIN on the server leg (TDS 7.x with encryption) — worth supporting simply because it is nearly free once the leg is a `Stream`.
 * `ReadPreLoginResponseFromServer` (`TDSConnection.cs:661`) currently rejects a server that answers `Encryption = Required` (`:690`). That check has to become mode-aware: in `strict`/`mandatory` it is expected, not an error.
 
-Implemented on 2026-12-08; the details and live evidence are in [project-docs/done/tds8-implementation.md](../project-docs/done/tds8-implementation.md):
+Implemented on 2026-12-08; the details and live evidence are in [tds8-implementation.md](tds8-implementation.md):
 
 * `ListenerElement` / `Configuration.xsd`: `serverEncryption` (default `optional`), `serverTrustCertificate` and `serverHostNameInCertificate`. The raw setting is stored as a string because `System.Configuration` matches enum names case-sensitively while the documented spelling is lower case.
 * `strict` wraps the server-leg `NetworkStream` in an `SslStream` **before** PRELOGIN, offering ALPN `tds/8.0` and validating the certificate against `serverHostNameInCertificate` (or `forwardToHost`). A dockerised SQL Server 2025 CU11 instance with `network.forcestrict=1` negotiated TLS 1.3 with ALPN `tds/8.0` and served logins through the proxy for all three client encryption modes (`sqlcmd -N s`, `-N m` and `-N o`).
@@ -206,14 +206,14 @@ This is required for Phase 2 to be correct, because of the re-serialization bug 
 * Live smoke test through the actual proxy against SQL Server 2025 with `Force Strict Encryption = Yes` using `sqlcmd -N s`, plus a regression pass against a 7.x instance (`-N o`). Phase 0 already completed the strict login against SQL Server 2025, both directly and through a throwaway TLS-terminating proxy, so what remains is exercising `TDSConnection` end to end.
   * _(Done for the strict server leg on 2026-12-08: `sqlcmd -N s`, `-N m` and `-N o` all logged in through the proxy.)_
   * _(Done on 2026-12-08: `SqlServer2022RegressionTests` runs the TDS 7.x regression pass against a Testcontainers SQL Server 2022 instance on every `dotnet test`, covering plaintext, mandatory and MARS connections through the proxy.)_
-* Update [sql-server-version-support.md](sql-server-version-support.md) to move 2025 from "expected" to "supported" and document the new settings.
+* Update [README.md](../../README.md) to move 2025 from "expected" to "supported" and document the new settings.
 
 Progress (2026-12-08): Phase 5 is complete. `requireClientTds8` rejects 7.x clients and strict clients that do not negotiate ALPN; `TDSConnectionIntegrationTests` drives a real listener with hand-written strict and 7.x clients and fake strict/mandatory servers, including a fake server that answers `Required`; `SqlServer2022RegressionTests` adds the TDS 7.x regression pass with Microsoft.Data.SqlClient and `sqlcmd -N m` (ODBC Driver 18.7); `SqlServer2025IntegrationTests` covers MARS over the strict server leg with a strict client, ODBC 18.7 over the mandatory leg, and ODBC 18.7 strict mode (`sqlcmd -N s`) through both the strict and plaintext server legs; `SqlServer2022ForceEncryptionTests` runs `serverEncryption="mandatory"` against a server with `Force Encryption = Yes`. `dotnet test src/TDSProxy.sln` now runs 74 tests: 41 protocol tests, 33 proxy/integration tests and three Testcontainers SQL Server instances (two 2022, one 2025). No known coverage gaps remain for the scenarios listed in this document.
 
 ### Risks and open questions
 
 * **Strict encryption exists to stop exactly this kind of proxy.** It is mandatory encryption *plus* certificate validation with no `TrustServerCertificate` escape. A proxy that terminates TLS must present a certificate that every client trusts and that matches the hostname clients use; if clients also pin certificates, the proxy is out of the picture by design. Supporting TDS 8.0 is therefore as much a certificate-distribution decision as an engineering one, and it should be surfaced to whoever owns the deployment before strict mode is turned on.
-* **Two TLS sessions per connection.** The 2026-12-08 benchmark quantifies this: two TLS legs cost about 40% of download throughput, 31% of upload throughput, 11% of `SELECT 1` latency and 5% of connection setup, while proxy CPU per MiB downloaded rises by 53%. The server leg is the expensive half. Strict is within 3.2% of 7.x TLS on both legs on every workload and within 0.1% on download CPU, so the number of TLS sessions matters more than the TDS version; `optional` stays the default and `strict` is recommended only when both legs must be encrypted. See [the benchmark](../project-docs/benchmarks/tds8-tls-2026-12-08.md).
+* **Two TLS sessions per connection.** The 2026-12-08 benchmark quantifies this: two TLS legs cost about 40% of download throughput, 31% of upload throughput, 11% of `SELECT 1` latency and 5% of connection setup, while proxy CPU per MiB downloaded rises by 53%. The server leg is the expensive half. Strict is within 3.2% of 7.x TLS on both legs on every workload and within 0.1% on download CPU, so the number of TLS sessions matters more than the TDS version; `optional` stays the default and `strict` is recommended only when both legs must be encrypted. See [the benchmark](../benchmarks/tds8-tls-2026-12-08.md).
 * **Phase 0 resolved the wire details for ODBC Driver 18.7 and SQL Server 2025 CU11.** The Testcontainers suite now adds Microsoft.Data.SqlClient in strict mode on the same server and ODBC 18.7 `-N s` against both server-leg modes, which widens the evidence. Other drivers and builds may still differ: the `0x08000000` LOGIN7 variant stays supported defensively, and ALPN echo is deliberately not required.
 * **TDS 7.x clients tunnel only the handshake, and only the client's first record.** Live testing showed ODBC Driver 18.7 sending the ClientHello in PRELOGIN packets but its Finished and every later record as raw TLS. The packet adapter therefore switches to raw records as soon as the peer sends one, and the client-leg server disables TLS resumption so it emits no post-handshake session ticket while still wrapping. Without that, a ticket wrapped in a TDS packet reaches the client's TLS engine and it aborts with `wrong version number`.
 * **`Force Encryption = Yes` answers `Required` only to clients that did not ask for encryption.** The proxy's mandatory server leg sends `ENCRYPTION=On`, so the test server answers `On` and the login proceeds; the `Required` acceptance path is covered by a fake server, and the real forced server proves the leg refuses plaintext by rejecting an `optional` server leg. A client that connects to the proxy in clear and expects the proxy to upgrade on its behalf must therefore configure `serverEncryption="mandatory"`; the proxy never silently relies on the server to force TLS.

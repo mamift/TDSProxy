@@ -37,7 +37,7 @@ namespace TDSProtocol
 		public const uint Tds74 = 0x74000004;
 
 		/// <summary>
-		/// TDS 8.0's LOGIN7 TDSVersion value (third-party sourced, see docs/sql-server-2025-tds-8.md).
+		/// TDS 8.0's LOGIN7 TDSVersion value (third-party sourced, see project-docs/done/sql-server-2025-tds-8.md).
 		/// Only the transport differs from 7.4, so this level must satisfy every "7.4 or later" check.
 		/// </summary>
 		public const uint Tds80 = 0x08000000;

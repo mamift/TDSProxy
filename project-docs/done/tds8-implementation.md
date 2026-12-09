@@ -1,12 +1,12 @@
 # TDS 8.0 (SQL Server 2022/2025 strict encryption) implementation tracking
 
-Tracks the implementation of the phased plan in `docs/sql-server-2025-tds-8.md`. That document is the design source of truth; this document records what has actually been built, what was verified, and what remains.
+Tracks the implementation of the phased plan in `project-docs/done/sql-server-2025-tds-8.md`. That document is the design source of truth; this document records what has actually been built, what was verified, and what remains.
 
 Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, with a baseline of 25 passing tests in `TDSProtocolTests`. The branch was raised for review against `master` as [pull request #1](https://github.com/mamift/TDSProxy/pull/1) on 2026-12-09; outstanding work is listed under Next tasks.
 
 ## Phase status
 
-- [x] **Phase 0 — Verify the wire facts (spike).** Completed on 2026-12-08 against a dockerised SQL Server 2025 CU11 instance (`17.0.5065.9`, `network.forcestrict=1`) with Microsoft ODBC Driver 18.7 (`sqlcmd -N s`), using a throwaway TLS-terminating logging proxy. The capture corrected two assumptions: strict clients send `ENCRYPTION = NotSupported (0x02)`, not `0x04`, and ODBC 18.7 sends LOGIN7 `TDSVersion = 0x74000004`, not `0x08000000`. It also exposed a `LOGINACK` endianness/length bug in the token parser. Full table in `docs/sql-server-2025-tds-8.md` (Phase 0 results).
+- [x] **Phase 0 — Verify the wire facts (spike).** Completed on 2026-12-08 against a dockerised SQL Server 2025 CU11 instance (`17.0.5065.9`, `network.forcestrict=1`) with Microsoft ODBC Driver 18.7 (`sqlcmd -N s`), using a throwaway TLS-terminating logging proxy. The capture corrected two assumptions: strict clients send `ENCRYPTION = NotSupported (0x02)`, not `0x04`, and ODBC 18.7 sends LOGIN7 `TDSVersion = 0x74000004`, not `0x08000000`. It also exposed a `LOGINACK` endianness/length bug in the token parser. Full table in `project-docs/done/sql-server-2025-tds-8.md` (Phase 0 results).
 - [x] **Phase 1 — Separate transport from protocol.** TLS construction for the client leg moved out of the `TDSConnection` constructor into the handshake path, the first byte is inspected non-destructively before choosing a handshake mode, and the client-facing stream is chosen per mode.
 - [x] **Phase 2 — Accept strict clients (client leg).** A TLS ClientHello as the first byte now drives a TLS-first handshake with ALPN `tds/8.0`, PRELOGIN and LOGIN7 are read from inside the TLS stream, and the server leg remains plaintext TDS 7.x.
 - [x] **Phase 3 — Talk strict to the server (server leg).** Completed on 2026-12-08. Listener settings `serverEncryption` (`optional` | `mandatory` | `strict`), `serverTrustCertificate` and `serverHostNameInCertificate`; a TLS client on the server leg with ALPN `tds/8.0` for `strict` and the tunnelled 7.x handshake for `mandatory`; a mode-aware PRELOGIN response check; and the LOGIN7 clamp is only applied to non-strict server legs. Verified end to end against the dockerised strict SQL Server 2025 instance for `sqlcmd -N s`, `-N m` and `-N o`, plus negative certificate-validation runs.
@@ -37,7 +37,7 @@ Implementation started on branch `feature/modern-dotnet` at commit `e59023c`, wi
 ### Deliberate deviations from the plan text
 
 - Phase 2 says not to force `Encryption = NotSupported` on the 7.x server leg for strict clients. While the server leg was plaintext (Phases 2-3) the value had to be forced; Phase 3 replaced the hardcoded value with the mode-aware rewrite described below.
-- Phase 4 says to make the version clamp mode-aware. The clamp now uses the semantic level (`TdsVersions.ClampTo74`), and Phase 3 made the decision depend on the **server** leg's mode: `strict` server legs receive the client's announced version unchanged. See the deferred notes in `docs/sql-server-2025-tds-8.md`.
+- Phase 4 says to make the version clamp mode-aware. The clamp now uses the semantic level (`TdsVersions.ClampTo74`), and Phase 3 made the decision depend on the **server** leg's mode: `strict` server legs receive the client's announced version unchanged. See the deferred notes in `project-docs/done/sql-server-2025-tds-8.md`.
 
 ## Phase 3: server-leg transport (2026-12-08)
 
